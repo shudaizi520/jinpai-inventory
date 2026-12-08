@@ -342,7 +342,7 @@ test('http restricted employees cannot overwrite masked financial values', funct
             'id' => $itemId,
             'row_version' => $list['data'][0]['row_version'],
             'service_no' => 'OWNER-A-ITEM',
-            'quantity' => 2,
+            'quantity' => 1,
             'status' => 'US',
             'cost_rmb' => 0,
             'freight' => 0,
@@ -362,7 +362,7 @@ test('http restricted employees cannot overwrite masked financial values', funct
 
         $importRows = json_encode([[
             '服务编号' => 'OWNER-A-ITEM',
-            '数量' => 2,
+            '数量' => 1,
             '状态' => '美国',
             '成本' => 1,
             '运费' => 1,
@@ -388,10 +388,10 @@ test('http restricted employees cannot overwrite masked financial values', funct
         assert_same('error', $dispatch['status']);
 
         $row = $pdo->query("SELECT quantity, cost_rmb, freight, collected_amount FROM inventory_items WHERE id = {$itemId}")->fetch();
-        assert_same(2, (int) $row['quantity']);
-        assert_same('20.00', $row['cost_rmb']);
-        assert_same('2.00', $row['freight']);
-        assert_same('200.00', $row['collected_amount']);
+        assert_same(1, (int) $row['quantity']);
+        assert_same('10.00', $row['cost_rmb']);
+        assert_same('1.00', $row['freight']);
+        assert_same('100.00', $row['collected_amount']);
         assert_same(3, (int) $pdo->query("SELECT quantity FROM inventory_items WHERE id = {$partId}")->fetchColumn());
     });
 });

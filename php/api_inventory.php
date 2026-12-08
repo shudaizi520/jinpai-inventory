@@ -280,6 +280,8 @@ try {
         foreach ($batchItems as $batchItem) {
             require_status_access((string) $batchItem['status'], $currUser, $ownerData);
             require_expected_version($batchItem, $versions[(int) $batchItem['id']]);
+            require_inventory_workflow_transition($batchItem['status'], $new_status, allowPartsReturn: true);
+            inventory_quantity($batchItem['quantity'], $new_status);
             require_financial_status_transition($ownerData, (string) $batchItem['status'], $new_status,
                 ($_SESSION['finance_unlocked_' . $user_id] ?? false) === true);
         }
@@ -511,9 +513,14 @@ try {
         $preserveFinance = ($_POST['preserve_finance'] ?? '') === '1';
 
         with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $owner_id, $id, $expectedVersion, $new_status, $service_no, $currUser, $ownerData, $user_id, $perm_finance, $input, $qty, $preserveFinance): void {
-
-            if (!in_array($new_status, ['REPAIR', 'REPAIR_DONE', 'PARTS', 'PARTS_SOLD'])) {
-                if ($id) {
+            $item = $id !== '' ? require_tenant_item($pdo, (int) $id, $owner_id, true) : null;
+            if ($item !== null) {
+                require_status_access($item['status'], $currUser, $ownerData);
+                require_expected_version($item, (int) $expectedVersion);
+                require_inventory_workflow_transition($item['status'], $new_status);
+            }
+            if (inventory_workflow($new_status) === 'computer') {
+                if ($item !== null) {
                     $stmtCheck = $pdo->prepare("SELECT id FROM inventory_items WHERE service_no = ? AND id != ? AND user_id = ? AND status NOT IN ('REPAIR', 'REPAIR_DONE', 'PARTS', 'PARTS_SOLD')");
                     $stmtCheck->execute([$service_no, $id, $owner_id]);
                 } else {
@@ -525,11 +532,7 @@ try {
                 }
             }
 
-            if ($id) {
-                $item = require_tenant_item($pdo, (int) $id, $owner_id, true);
-                require_status_access((string) $item['status'], $currUser, $ownerData);
-                require_expected_version($item, (int) $expectedVersion);
-
+            if ($item !== null) {
                 // 重新校验财务权限
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
                 require_financial_status_transition($ownerData, (string) $item['status'], $new_status, $unlocked);
@@ -583,6 +586,8 @@ try {
         $item = require_tenant_item($pdo, $id, $owner_id, true);
         require_expected_version($item, $expectedVersion);
         require_status_access((string) $item['status'], $currUser, $ownerData);
+        require_inventory_workflow_transition($item['status'], $new_status, allowPartsReturn: true);
+        inventory_quantity($item['quantity'], $new_status);
 
         require_financial_status_transition($ownerData, (string) $item['status'], $new_status,
             ($_SESSION['finance_unlocked_' . $user_id] ?? false) === true);
@@ -641,14 +646,52 @@ try {
         if (!is_array($rows) || $rows === []) throw new HttpException("无数据");
         if (count($rows) > 500) throw new HttpException("单次最多导入 500 条记录。");
 
-        $success = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $user_id, $perm_finance): int {
+        $requestId = $_SERVER['HTTP_X_INVENTORY_IMPORT_ID'] ?? '';
+        if ($requestId !== '') {
+            if (preg_match('/^([0-9]{13})-[0-9a-f]{32}$/D', $requestId, $matches) !== 1) {
+                throw new HttpException('导入请求编号无效。', 400);
+            }
+            $submittedAt = intdiv((int) $matches[1], 1000);
+            if ($submittedAt > time() + 300) {
+                throw new HttpException('设备时间与服务器不一致。请校准时间、核对库存，再另存为新文件导入。', 400);
+            }
+            if ($submittedAt <= time() - 86400) {
+                throw new HttpException('导入重试已超过 24 小时。请先核对库存，需要继续时请另存为新文件后导入。', 409);
+            }
+        }
+        $retryPrefix = "inventory-import:{$user_id}:";
+        $requestHash = hash('sha256', $json);
+        [$success, $unchanged] = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $user_id, $perm_finance, $requestId, $requestHash, $retryPrefix): array {
+            if ($requestId !== '') {
+                $cached = $pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
+                $cached->execute([$retryPrefix . $requestId]);
+                $receipt = $cached->fetchColumn();
+                if ($receipt !== false) {
+                    [$previousHash, $written, $unchanged] = json_decode($receipt, true, 32, JSON_THROW_ON_ERROR);
+                    if ($previousHash !== $requestHash) {
+                        throw new HttpException('重试的文件内容已变化，请先核对库存，需要继续时请另存为新文件后导入。', 409);
+                    }
+                    return [$written, $unchanged];
+                }
+            }
             $statusMap = ['美国'=>'US', '美国仓'=>'US', '国外途中'=>'TRANSIT', '国内仓'=>'CN_WH', '已售'=>'SOLD', '售后维修'=>'REPAIR', '维修完毕'=>'REPAIR_DONE', '零配件仓'=>'PARTS', '已售配件'=>'PARTS_SOLD'];
             $success = 0;
+            $unchanged = 0;
 
             foreach ($rows as $row) {
                 if (!is_array($row)) throw new HttpException("导入数据格式无效。");
-                if (empty($row['服务编号']) && empty($row['编号'])) continue;
-                $service_no = bounded_text($row['服务编号'] ?? $row['编号'], '服务编号', 100, true);
+                $recordId = $row['记录ID'] ?? '';
+                $recordVersion = $row['记录版本'] ?? '';
+                $hasReference = $recordId !== '' || $recordVersion !== '';
+                $operation = $row['操作'] ?? '';
+                $service_no = bounded_text($row['服务编号'] ?? '', '服务编号', 100);
+                if ($service_no === '') $service_no = bounded_text($row['编号'] ?? '', '服务编号', 100);
+                if ($service_no === '') {
+                    if ($hasReference || $operation !== '') {
+                        throw new HttpException('带记录版本或操作的行必须填写服务编号。', 400);
+                    }
+                    continue;
+                }
                 $statusName = $row['状态'] ?? '';
                 if (!is_string($statusName)) throw new HttpException("导入失败：编号【{$service_no}】的仓库状态无效。", 400);
                 $statusName = trim($statusName);
@@ -660,62 +703,78 @@ try {
                     require_status_access($status, $currUser, $ownerData);
                 }
 
-                // Parts sales are separate history rows; never use a sale as a stock import target.
-                // More than one candidate is ambiguous and must not be silently overwritten.
-                if ($status === null) {
-                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? LIMIT 2");
-                    $stmtCheck->execute([$service_no, $owner_id]);
-                } elseif (in_array($status, ['REPAIR', 'REPAIR_DONE'])) {
-                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? AND status IN ('REPAIR', 'REPAIR_DONE') LIMIT 2");
-                    $stmtCheck->execute([$service_no, $owner_id]);
-                } elseif (in_array($status, ['PARTS', 'PARTS_SOLD'])) {
-                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? AND status = ? LIMIT 2");
-                    $stmtCheck->execute([$service_no, $owner_id, $status]);
-                } else {
-                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? AND status NOT IN ('REPAIR', 'REPAIR_DONE', 'PARTS', 'PARTS_SOLD') LIMIT 2");
-                    $stmtCheck->execute([$service_no, $owner_id]);
-                }
-                $candidates = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
-                if (count($candidates) > 1) {
-                    throw new HttpException("导入失败：编号【{$service_no}】匹配多条记录，请在软件中逐条编辑，避免覆盖错误记录。", 409);
-                }
-                $existsData = $candidates[0] ?? null;
-                $status ??= $existsData['status'] ?? 'US';
-                require_status_access($status, $currUser, $ownerData);
-                if ($existsData) {
+                $existsData = null;
+                if ($operation !== '') {
+                    if ($operation !== '新增维修' || $hasReference || !in_array($status, INVENTORY_REPAIR_STATUSES, true)) {
+                        throw new HttpException('“新增维修”仅适用于未填写记录 ID 和版本的售后记录。', 400);
+                    }
+                } elseif ($hasReference) {
+                    $id = positive_int_input($recordId, '记录 ID');
+                    $version = positive_int_input($recordVersion, '记录版本');
+                    $existsData = require_tenant_item($pdo, $id, $owner_id, true);
                     require_status_access((string) $existsData['status'], $currUser, $ownerData);
+                    require_expected_version($existsData, $version);
+                    if ($service_no !== $existsData['service_no']) {
+                        throw new HttpException("编号【{$service_no}】与导出时的记录不符，请重新导出后重试。", 409);
+                    }
+                } else {
+                    $params = [$service_no, $owner_id];
+                    $condition = match ($status) {
+                        null => '',
+                        'REPAIR', 'REPAIR_DONE' => " AND status IN ('REPAIR', 'REPAIR_DONE')",
+                        'PARTS', 'PARTS_SOLD' => ' AND status = ?',
+                        default => " AND status NOT IN ('REPAIR', 'REPAIR_DONE', 'PARTS', 'PARTS_SOLD')",
+                    };
+                    if (in_array($status, INVENTORY_PART_STATUSES, true)) $params[] = $status;
+                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ?$condition LIMIT 2");
+                    $stmtCheck->execute($params);
+                    $candidates = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
+                    if (count($candidates) > 1) {
+                        throw new HttpException("导入失败：编号【{$service_no}】匹配多条记录，请导出最新版后编辑对应记录。", 409);
+                    }
+                    $existsData = $candidates[0] ?? null;
                 }
+                $status ??= $existsData['status'] ?? 'US';
+                $source = $existsData['status'] ?? $status;
+                require_status_access($status, $currUser, $ownerData);
+                require_status_access($source, $currUser, $ownerData);
+                require_inventory_workflow_transition($source, $status);
 
                 $quantityRaw = $row['数量'] ?? '';
                 if (is_string($quantityRaw)) $quantityRaw = trim($quantityRaw);
                 if ($quantityRaw === '') $quantityRaw = $existsData['quantity'] ?? 1;
-                if (filter_var($quantityRaw, FILTER_VALIDATE_INT) === false) throw new HttpException("数量必须是整数。");
-                $qty = (int) $quantityRaw;
-                if ($qty < 1 || $qty > 100000) throw new HttpException("数量必须在 1 到 100000 之间。");
-                $rowBatch = bounded_text($row['批次'] ?? '', '批次', 100);
-                $rowConfig = bounded_text($row['配置'] ?? '', '配置', 255);
-                $rowRemarks = bounded_text($row['备注'] ?? '', '备注', 255);
+                $qty = inventory_quantity($quantityRaw, $status);
+                $batch_no = bounded_text(array_key_exists('批次', $row) ? $row['批次'] : ($existsData['batch_no'] ?? ''), '批次', 100);
+                $config_desc = bounded_text(array_key_exists('配置', $row) ? $row['配置'] : ($existsData['config_desc'] ?? ''), '配置', 255);
+                $remarks = bounded_text(array_key_exists('备注', $row) ? $row['备注'] : ($existsData['remarks'] ?? ''), '备注', 255);
 
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
-                if ($existsData) {
-                    require_financial_status_transition($ownerData, (string) $existsData['status'], $status, $unlocked);
-                }
-                $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$status, $existsData['status'] ?? $status], $unlocked);
+                require_financial_status_transition($ownerData, $source, $status, $unlocked);
+                $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$status, $source], $unlocked);
 
                 $old_qty = max(1, (int) ($existsData['quantity'] ?? 1));
                 $amounts = [];
                 foreach ([
-                    'cost_rmb' => ['成本' => 1, '人民币成本' => 1, '单件成本' => $qty],
-                    'freight' => ['运费' => 1, '单件运费' => $qty],
-                    'collected_amount' => ['收款金额' => 1, '单件收款金额' => $qty],
+                    'cost_rmb' => ['成本' => false, '人民币成本' => false, '单件成本' => true],
+                    'freight' => ['运费' => false, '单件运费' => true],
+                    'collected_amount' => ['收款金额' => false, '单件收款金额' => true],
                 ] as $field => $columns) {
+                    $previousTotal = (float) ($existsData[$field] ?? 0);
                     $imported = null;
-                    foreach ($columns as $column => $multiplier) {
+                    foreach ($columns as $column => $perUnit) {
                         if (!isset($row[$column]) || $row[$column] === '') continue;
                         bounded_money($row[$column], $column);
-                        $imported ??= (float) $row[$column] * $multiplier;
+                        if ($imported !== null) continue;
+                        $value = (float) $row[$column];
+                        if ($perUnit && !$hasReference && $existsData && $old_qty === $qty && round($value, 2) === $value
+                            && abs((int) round($value * 100) * $qty - (int) round($previousTotal * 100)) * 2 <= $qty) {
+                            // Keep the exact total if a legacy rounded unit price represents it.
+                            $imported = $previousTotal;
+                        } else {
+                            $imported = $value * ($perUnit ? $qty : 1);
+                        }
                     }
-                    $fallback = (float) ($existsData[$field] ?? 0) * ($qty / $old_qty);
+                    $fallback = in_array($status, INVENTORY_PART_STATUSES, true) ? $previousTotal * ($qty / $old_qty) : $previousTotal;
                     $amount = $can_edit_finance ? ($imported ?? $fallback) : $fallback;
                     $amounts[$field] = bounded_money($amount, array_key_first($columns));
                 }
@@ -727,11 +786,19 @@ try {
                 }
 
                 if ($existsData) {
-                    // 【安全修复】：安全提取 Excel 数据，若表格未填写这些列，强制保留数据库原有的历史数据，绝不强行清空
-                    $batch_no = array_key_exists('批次', $row) ? $rowBatch : bounded_text($existsData['batch_no'] ?? '', '批次', 100);
-                    $config_desc = array_key_exists('配置', $row) ? $rowConfig : bounded_text($existsData['config_desc'] ?? '', '配置', 255);
-                    $remarks = array_key_exists('备注', $row) ? $rowRemarks : bounded_text($existsData['remarks'] ?? '', '备注', 255);
+                    if ($status === $source && $qty === (int) $existsData['quantity']
+                        && $batch_no === (string) $existsData['batch_no'] && $config_desc === (string) $existsData['config_desc']
+                        && $rec === (string) $existsData['receiver'] && $remarks === (string) $existsData['remarks']
+                        && $cost === (float) $existsData['cost_rmb'] && $freight === (float) $existsData['freight']
+                        && $collected === (float) $existsData['collected_amount']) {
+                        $unchanged++;
+                        continue;
+                    }
+                    if (!$hasReference) {
+                        throw new HttpException("编号【{$service_no}】已有记录，旧表缺少记录版本。请导出最新表格再修改导入。", 409);
+                    }
 
+                    require_unique_main_flow_transition($pdo, $owner_id, [(int) $existsData['id']], $status);
                     if ($existsData['status'] !== $status) {
                         $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET batch_no=?, quantity=?, config_desc=?, status=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id=? AND user_id=?");
                         $stmtUpdate->execute([$batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected, $existsData['id'], $owner_id]);
@@ -744,16 +811,23 @@ try {
                     record_audit_event($pdo, $owner_id, $currUser, 'inventory.import', 'inventory', (int) $existsData['id'], $existsData, $afterItem);
                 } else {
                     $stmtInsert = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, config_desc, status, status_date, status_timestamp, cost_rmb, freight, receiver, remarks, collected_amount) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?)");
-                    $stmtInsert->execute([$owner_id, $service_no, $rowBatch, $qty, $rowConfig, $status, $cost, $freight, $rec, $rowRemarks, $collected]);
+                    $stmtInsert->execute([$owner_id, $service_no, $batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected]);
                     $createdId = (int) $pdo->lastInsertId();
                     $createdItem = require_tenant_item($pdo, $createdId, $owner_id, true);
                     record_audit_event($pdo, $owner_id, $currUser, 'inventory.import', 'inventory', $createdId, null, $createdItem);
                 }
                 $success++;
             }
-            return $success;
+            if ($requestId !== '') {
+                // Write the receipt in the same transaction as the imported rows.
+                $pdo->prepare('DELETE FROM app_settings WHERE setting_key LIKE ? AND updated_at < CURRENT_TIMESTAMP - INTERVAL 2 DAY')
+                    ->execute([$retryPrefix . '%']);
+                $pdo->prepare('INSERT INTO app_settings (setting_key, setting_value, updated_by) VALUES (?, ?, ?)')
+                    ->execute([$retryPrefix . $requestId, json_encode([$requestHash, $success, $unchanged], JSON_THROW_ON_ERROR), $user_id]);
+            }
+            return [$success, $unchanged];
         });
-        echo json_encode(['status' => 'success', 'message' => "成功导入并更新 {$success} 条数据！"]);
+        echo json_encode(['status' => 'success', 'message' => "成功写入 {$success} 条数据，{$unchanged} 条保持原样。"]);
     }
     elseif ($action === 'verify_lock') {
         $target_id = ($parent_id > 0 && (string) ($currUser['lock_password'] ?? '') !== '') ? $user_id : $owner_id;

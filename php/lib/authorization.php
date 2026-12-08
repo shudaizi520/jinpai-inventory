@@ -37,6 +37,9 @@ const INVENTORY_STATUS_LOCKS = [
     'REPAIR_DONE' => 'lock_tab_repair_done',
 ];
 
+const INVENTORY_PART_STATUSES = ['PARTS', 'PARTS_SOLD'];
+const INVENTORY_REPAIR_STATUSES = ['REPAIR', 'REPAIR_DONE'];
+
 function tenant_id(array $user): int
 {
     $id = (int) ($user['id'] ?? 0);
@@ -70,6 +73,25 @@ function require_status_access(string $status, array $user, array $owner): void
     }
     if (!in_array($status, allowed_statuses($user, $owner), true)) {
         throw new HttpException('您没有访问该仓库的权限。', 403);
+    }
+}
+
+function inventory_workflow(string $status): string
+{
+    if (in_array($status, INVENTORY_PART_STATUSES, true)) return 'parts';
+    if (in_array($status, INVENTORY_REPAIR_STATUSES, true)) return 'repair';
+    return 'computer';
+}
+
+function require_inventory_workflow_transition(string $source, string $target, bool $allowPartsReturn = false): void
+{
+    $workflow = inventory_workflow($source);
+    if ($workflow !== inventory_workflow($target)) {
+        throw new HttpException('整机、售后和配件各自流转，不能互相转仓。', 400);
+    }
+    if ($workflow === 'parts' && $source !== $target
+        && !($allowPartsReturn && $source === 'PARTS_SOLD' && $target === 'PARTS')) {
+        throw new HttpException('配件请使用“拆分出库”或“退回配件仓”操作。', 400);
     }
 }
 
@@ -134,7 +156,7 @@ function parse_ids(string $value, int $maximum = 200): array
 
 function positive_int_input(mixed $value, string $label, int $maximum = PHP_INT_MAX): int
 {
-    $stringValue = is_int($value) ? (string) $value : trim((string) $value);
+    $stringValue = is_int($value) || is_string($value) ? trim((string) $value) : '';
     if (preg_match('/^[1-9][0-9]*$/', $stringValue) !== 1) {
         throw new HttpException("{$label}格式无效。", 400);
     }
@@ -143,6 +165,15 @@ function positive_int_input(mixed $value, string $label, int $maximum = PHP_INT_
         throw new HttpException("{$label}超出允许范围。", 400);
     }
     return (int) $integer;
+}
+
+function inventory_quantity(mixed $value, string $status): int
+{
+    $quantity = positive_int_input($value, '数量', 100000);
+    if ($quantity !== 1 && !in_array($status, INVENTORY_PART_STATUSES, true)) {
+        throw new HttpException('整机和售后维修记录每条只允许 1 台，请核对数量后重试。', 400);
+    }
+    return $quantity;
 }
 
 /**
@@ -156,14 +187,7 @@ function validate_inventory_input(array $input): array
     }
 
     $serviceNo = bounded_text($input['service_no'] ?? '', '服务编号', 100, true);
-    $quantityRaw = $input['quantity'] ?? 1;
-    if (filter_var($quantityRaw, FILTER_VALIDATE_INT) === false) {
-        throw new HttpException('数量必须是整数。', 400);
-    }
-    $quantity = (int) $quantityRaw;
-    if ($quantity < 1 || $quantity > 100000) {
-        throw new HttpException('数量必须在 1 到 100000 之间。', 400);
-    }
+    $quantity = inventory_quantity($input['quantity'] ?? 1, $status);
 
     $validated = [
         'service_no' => $serviceNo,
@@ -234,6 +258,12 @@ function financial_values_for_write(array $input, ?array $existing, bool $canEdi
 
     $oldQuantity = max(1, (int) ($existing['quantity'] ?? 1));
     $newQuantity = positive_int_input($input['quantity'] ?? 1, '数量', 100000);
+    if (isset($input['status'], $existing['status'])
+        && !in_array($input['status'], INVENTORY_PART_STATUSES, true)
+        && !in_array($existing['status'], INVENTORY_PART_STATUSES, true)) {
+        // Correcting a legacy computer count does not change its stored total cost.
+        $oldQuantity = $newQuantity;
+    }
     return [
         'cost_rmb' => bounded_money(((float) ($existing['cost_rmb'] ?? 0) / $oldQuantity) * $newQuantity, '成本'),
         'freight' => bounded_money(((float) ($existing['freight'] ?? 0) / $oldQuantity) * $newQuantity, '运费'),

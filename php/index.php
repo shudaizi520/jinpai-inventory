@@ -939,12 +939,10 @@ if ($is_initial_admin) {
         const status = document.getElementById('form_status').value;
         const isParts = ['PARTS', 'PARTS_SOLD'].includes(status);
 
+        const quantity = document.getElementById('form_quantity');
+        quantity.max = isParts ? 100000 : 1;
         const qtyContainer = document.getElementById('modal_qty_container');
-        if(qtyContainer) qtyContainer.style.display = isParts ? 'block' : 'none';
-
-        if (!isParts) {
-            document.getElementById('form_quantity').value = 1;
-        }
+        if (qtyContainer) qtyContainer.style.display = isParts || Number(quantity.value) > 1 ? 'block' : 'none';
 
         const lblCost = document.getElementById('lbl_cost');
         if(lblCost) lblCost.innerText = isParts ? '单件成本 (¥)' : '成本 (¥)';
@@ -1693,12 +1691,14 @@ if ($is_initial_admin) {
     }
 
     async function executeBatchMove() {
+        const flow = statusFlow[currentTab];
+        if (!flow || currentTab === 'PARTS') return;
         const b = document.querySelectorAll('.row-checkbox');
         let ids = [];
         b.forEach(x => { if(x.checked) ids.push(x.value); });
         if(ids.length === 0) return;
 
-        if ((currentTab === 'CN_WH' && statusFlow[currentTab].next === 'SOLD') || (currentTab === 'PARTS' && statusFlow[currentTab].next === 'PARTS_SOLD')) {
+        if (currentTab === 'CN_WH' && flow.next === 'SOLD') {
             let hm = false;
             ids.forEach(id => {
                 let r = currentData.find(x => x.id == id);
@@ -1711,7 +1711,7 @@ if ($is_initial_admin) {
             if (hm) return alert('拦截提示：\n选中包含【缺资料】的条目！\n请先补充【收货人】和【收款金额】！');
         }
 
-        const ns = statusFlow[currentTab].next;
+        const ns = flow.next;
         if (!(await sysConfirm(`确定将选中的 ${ids.length} 项整体批量流转吗？`))) return;
 
         const fd = new FormData();
@@ -1837,6 +1837,24 @@ if ($is_initial_admin) {
         return (unit || 0) * quantity;
     }
 
+    function setInventoryStatusOptions(status) {
+        const select = document.getElementById('form_status');
+        const options = Array.from(select.options);
+        const source = options.some(option => option.value === status) ? status : options[0]?.value;
+        const workflow = status => {
+            if (['PARTS', 'PARTS_SOLD'].includes(status)) return 'parts';
+            if (['REPAIR', 'REPAIR_DONE'].includes(status)) return 'repair';
+            return 'computer';
+        };
+        const currentWorkflow = workflow(source);
+        for (const option of options) {
+            const allowed = currentWorkflow === 'parts' ? option.value === source : workflow(option.value) === currentWorkflow;
+            option.hidden = !allowed;
+            option.disabled = !allowed;
+        }
+        select.value = source ?? '';
+    }
+
     function openModal() {
         if (PERM_ADD === 0) return alert('安全拦截：您没有新增记录的权限！');
         document.getElementById('itemForm').reset();
@@ -1844,7 +1862,7 @@ if ($is_initial_admin) {
         document.getElementById('form_row_version').value = '';
         document.getElementById('form_batch_no').value = '';
         document.getElementById('form_quantity').value = 1;
-        document.getElementById('form_status').value = currentTab === 'NONE' ? 'US' : currentTab;
+        setInventoryStatusOptions(currentTab);
         document.getElementById('form_remarks').value = '';
         document.getElementById('form_unit_collected').disabled = false;
 
@@ -1884,7 +1902,7 @@ if ($is_initial_admin) {
         document.getElementById('form_row_version').value = row.row_version || '';
         document.getElementById('form_service_no').value = row.service_no;
         document.getElementById('form_batch_no').value = row.batch_no || '';
-        document.getElementById('form_status').value = row.status;
+        setInventoryStatusOptions(row.status);
         document.getElementById('form_quantity').value = row.quantity || 1;
         document.getElementById('form_config_desc').value = row.config_desc;
         document.getElementById('form_remarks').value = row.remarks || '';
@@ -1892,7 +1910,7 @@ if ($is_initial_admin) {
 
         let isTabLocked = (LOCK_TABS[currentTab] === 1 && !isFinanceUnlocked);
         let sF = (PERM_FINANCE === 1) && !isTabLocked;
-        const qty = row.quantity > 0 ? row.quantity : 1;
+        const qty = ['PARTS', 'PARTS_SOLD'].includes(row.status) ? Number(row.quantity) || 1 : 1;
 
         if (document.getElementById('modal_cost_container')) {
             document.getElementById('modal_cost_container').classList.toggle('hidden', !sF);
@@ -1937,11 +1955,12 @@ if ($is_initial_admin) {
             const unavailableFinance = existingItem && ['cost_rmb', 'freight', 'collected_amount']
                 .some(field => !Number.isFinite(Number(existingItem[field])));
             fd.set('preserve_finance', unavailableFinance ? '1' : '0');
-            const qty = parseInt(fd.get('quantity')) || 1;
+            const qty = ['PARTS', 'PARTS_SOLD'].includes(fd.get('status')) ? parseInt(fd.get('quantity')) || 1 : 1;
+            const previousQty = ['PARTS', 'PARTS_SOLD'].includes(existingItem?.status) ? existingItem.quantity : 1;
 
-            fd.append('cost_rmb', inventoryTotalFromUnit(fd.get('unit_cost'), qty, existingItem?.cost_rmb, existingItem?.quantity));
-            fd.append('freight', inventoryTotalFromUnit(fd.get('unit_freight'), qty, existingItem?.freight, existingItem?.quantity));
-            fd.append('collected_amount', inventoryTotalFromUnit(fd.get('unit_collected'), qty, existingItem?.collected_amount, existingItem?.quantity));
+            fd.append('cost_rmb', inventoryTotalFromUnit(fd.get('unit_cost'), qty, existingItem?.cost_rmb, previousQty));
+            fd.append('freight', inventoryTotalFromUnit(fd.get('unit_freight'), qty, existingItem?.freight, previousQty));
+            fd.append('collected_amount', inventoryTotalFromUnit(fd.get('unit_collected'), qty, existingItem?.collected_amount, previousQty));
             fd.append('action', 'save');
             fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
@@ -2587,7 +2606,7 @@ if ($is_initial_admin) {
 
     function downloadTemplate() {
         if (PERM_DOWNLOAD_TPL === 0) return alert('安全拦截：您没有下载模板的权限！');
-        const hd = ["入库日期", "批次", "服务编号", "配置", "数量", "状态", "单件成本", "单件运费", "收货人", "备注", "单件收款金额"];
+        const hd = ["入库日期", "批次", "服务编号", "配置", "数量", "状态", "单件成本", "单件运费", "收货人", "备注", "单件收款金额", "操作"];
         const r = ["2026-04-23", "第一批", "SV2026-001", "配置信息", "1", "美国仓", "20000", "500", "张三", "顺丰包邮", "0"];
         const ws = XLSX.utils.aoa_to_sheet([hd, r]);
         const wb = XLSX.utils.book_new();
@@ -2595,32 +2614,69 @@ if ($is_initial_admin) {
         XLSX.writeFile(wb, "进销存批量导入模板.xlsx");
     }
 
+    function readInventoryImportRows(worksheet) {
+        const rows = XLSX.utils.sheet_to_json(worksheet, {defval: ''});
+        if (rows.length === 0) return rows;
+
+        const {s: start, e: end} = XLSX.utils.decode_range(worksheet['!ref']);
+        for (let column = start.c; column <= end.c; column++) {
+            const heading = worksheet[XLSX.utils.encode_cell({r: start.r, c: column})]?.v;
+            if (!['服务编号', '编号'].includes(heading)) continue;
+            for (const row of rows) {
+                const cell = worksheet[XLSX.utils.encode_cell({r: row.__rowNum__, c: column})];
+                if (cell?.t === 'n' && /^0[0-9]+$/.test(cell.w)) row[heading] = cell.w;
+            }
+        }
+        return rows;
+    }
+
     function handleExcelUpload(e) {
-        const f = e.target.files[0];
-        if (!f) return;
+        const input = e.target;
+        const file = input.files[0];
+        if (!file || input.disabled) return;
+        input.disabled = true;
+        const resetInput = () => {
+            input.value = '';
+            input.disabled = false;
+        };
         const rd = new FileReader();
         rd.onload = async function(ev) {
+            let submitted = false;
             try {
-                const dt = new Uint8Array(ev.target.result);
-                const wb = XLSX.read(dt, {type: 'array'});
-                const ws = wb.Sheets[wb.SheetNames[0]];
-                const j = XLSX.utils.sheet_to_json(ws, {defval: ""});
-                if (j.length === 0) return;
+                const workbook = XLSX.read(new Uint8Array(ev.target.result), {type: 'array'});
+                const rows = readInventoryImportRows(workbook.Sheets[workbook.SheetNames[0]]);
+                if (rows.length === 0) return alert('表格没有可导入的数据。');
+                const retryKey = 'inventory-import:' + JSON.stringify([file.name, file.size, file.lastModified]);
+                const requestId = sessionStorage.getItem(retryKey) ?? (Date.now() + '-' +
+                    Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join(''));
+                sessionStorage.setItem(retryKey, requestId);
                 const url = `${INVENTORY_API_URL}?action=import&unlocked=${isFinanceUnlocked ? '1' : '0'}`;
-                const r = await submitInventoryMutation(url, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(j)
-        });
-        const res = await r.json();
-                alert(res.message);
-                loadData();
-            } catch (er) {
-                alert("文件解析失败！");
+                submitted = true;
+                const response = await submitInventoryMutation(url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-Inventory-Import-Id': requestId},
+                    body: JSON.stringify(rows),
+                });
+                const result = await response.json();
+                if (response.status >= 500 || !['success', 'error'].includes(result.status)) {
+                    throw new Error('Import outcome unavailable');
+                }
+                alert(result.message);
+                if (result.status === 'success') {
+                    sessionStorage.removeItem(retryKey);
+                    loadData();
+                }
+            } catch {
+                alert(submitted ? '未能确认导入结果。请核对库存，或重试同一个文件。' : '无法读取导入文件。');
+            } finally {
+                resetInput();
             }
-            e.target.value = '';
         };
-        rd.readAsArrayBuffer(f);
+        rd.onerror = () => {
+            resetInput();
+            alert('无法读取导入文件。');
+        };
+        rd.readAsArrayBuffer(file);
     }
 
     function exportToExcel() {
@@ -2650,9 +2706,9 @@ if ($is_initial_admin) {
                 o["运费"] = parseFloat(r.freight);
                 o["收款金额"] = parseFloat(r.collected_amount);
                 if (isPartsView) {
-                    o["单件成本"] = (o["成本"] / qty).toFixed(2);
-                    o["单件运费"] = (o["运费"] / qty).toFixed(2);
-                    o["单件收款金额"] = (o["收款金额"] / qty).toFixed(2);
+                    o["单件成本（参考）"] = (o["成本"] / qty).toFixed(2);
+                    o["单件运费（参考）"] = (o["运费"] / qty).toFixed(2);
+                    o["单件收款金额（参考）"] = (o["收款金额"] / qty).toFixed(2);
                 }
             }
             o["收货人"] = r.receiver;
@@ -2662,6 +2718,8 @@ if ($is_initial_admin) {
                 let isSoldView = ['SOLD', 'PARTS_SOLD', 'REPAIR_DONE'].includes(currentTab);
                 o[isSoldView ? "总利润" : "沉没总成本"] = isSoldView ? parseFloat(r.profit) || 0 : parseFloat(r.cost_rmb) + parseFloat(r.freight);
             }
+            o["记录ID"] = String(r.id);
+            o["记录版本"] = String(r.row_version);
             return o;
         });
 

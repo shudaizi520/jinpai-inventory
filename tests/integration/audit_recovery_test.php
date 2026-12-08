@@ -3,6 +3,26 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/api_endpoint_test.php';
 
+test('recovering a legacy multi-unit computer preserves its recorded quantity and total', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE inventory_items SET quantity=3, cost_rmb=300 WHERE user_id=10 AND service_no='OWNER-A-ITEM'");
+        $owner = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $item = $pdo->query("SELECT id, row_version FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-ITEM'")->fetch();
+        $delete = endpoint_form_request($baseUrl . '/api_inventory.php', [
+            'action'=>'delete', 'id'=>$item['id'], 'row_version'=>$item['row_version'],
+        ], $owner['cookies'], $owner['csrf']);
+        assert_same(200, $delete['status']);
+        $event = $pdo->query("SELECT id FROM audit_events WHERE tenant_id=10 AND action_type='inventory.delete'")->fetchColumn();
+        $restore = endpoint_form_request($baseUrl . '/api_inventory.php', [
+            'action'=>'restore_deleted_inventory', 'event_id'=>$event,
+        ], $owner['cookies'], $owner['csrf']);
+        assert_same(200, $restore['status']);
+        $record = $pdo->query("SELECT quantity, cost_rmb FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-ITEM'")->fetch();
+        assert_same(3, (int) $record['quantity']);
+        assert_same('300.00', $record['cost_rmb']);
+    });
+});
+
 test('tenant audit logs are isolated attributable and support one-time delete recovery', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
         $owner = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');

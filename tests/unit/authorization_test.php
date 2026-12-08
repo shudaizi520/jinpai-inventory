@@ -45,7 +45,7 @@ test('inventory input rejects invalid status and oversized or invalid values', f
     assert_true(function_exists('validate_inventory_input'), 'validate_inventory_input() is missing');
     $valid = validate_inventory_input([
         'service_no' => '  SV-100  ',
-        'status' => 'US',
+        'status' => 'PARTS',
         'quantity' => '2',
         'cost_rmb' => '12.50',
         'freight' => '2',
@@ -53,6 +53,8 @@ test('inventory input rejects invalid status and oversized or invalid values', f
     ]);
     assert_same('SV-100', $valid['service_no']);
     assert_same(2, $valid['quantity']);
+    assert_throws(fn () => validate_inventory_input(['service_no' => 'x', 'status' => 'US', 'quantity' => 2]), RuntimeException::class);
+    assert_throws(fn () => validate_inventory_input(['service_no' => 'x', 'status' => 'PARTS', 'quantity' => true]), RuntimeException::class);
     assert_throws(fn () => validate_inventory_input(['service_no' => 'x', 'status' => 'ROOT', 'quantity' => 1]), RuntimeException::class);
     assert_throws(fn () => validate_inventory_input(['service_no' => str_repeat('x', 101), 'status' => 'US', 'quantity' => 1]), RuntimeException::class);
     assert_throws(fn () => validate_inventory_input(['service_no' => 'x', 'status' => 'US', 'quantity' => 0]), RuntimeException::class);

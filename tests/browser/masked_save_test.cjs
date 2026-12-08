@@ -37,11 +37,11 @@ test('editing an odd-cent parts record keeps untouched totals and saves explicit
     const elements = new Map();
     const document = {
         getElementById(id) {
-            if (!elements.has(id)) elements.set(id, {value: '', classList: {toggle() {}, remove() {}}});
+            if (!elements.has(id)) elements.set(id, {value: '', options: [{value: 'PARTS'}], classList: {toggle() {}, remove() {}}});
             return elements.get(id);
         },
     };
-    const names = ['id', 'quantity', 'unit_cost', 'unit_freight', 'unit_collected'];
+    const names = ['id', 'status', 'quantity', 'unit_cost', 'unit_freight', 'unit_collected'];
     class BrowserFormData extends FormData {
         constructor() {
             super();
@@ -75,7 +75,7 @@ test('parts export passes exact totals through the spreadsheet read/write cycle'
     let exported;
     vm.runInNewContext(exportFunction + '\nexportToExcel()', {
         PERM_EXPORT: 1, PERM_FINANCE: 1, LOCK_TABS: {}, currentTab: 'PARTS', isFinanceUnlocked: true,
-        currentData: [{service_no: 'PART', status: 'PARTS', quantity: 3, cost_rmb: '100.00', freight: '2.00', collected_amount: '4.00'}],
+        currentData: [{id: 27, row_version: 5, service_no: 'PART', status: 'PARTS', quantity: 3, cost_rmb: '100.00', freight: '2.00', collected_amount: '4.00'}],
         XLSX: {...XLSX, writeFile(workbook) {
             const file = XLSX.write(workbook, {type: 'buffer', bookType: 'xlsx'});
             const reloaded = XLSX.read(file, {type: 'buffer'});
@@ -83,4 +83,98 @@ test('parts export passes exact totals through the spreadsheet read/write cycle'
         }},
     });
     assert.deepEqual([3, 100, 2, 4], [exported['数量'], exported['成本'], exported['运费'], exported['收款金额']]);
+    assert.deepEqual(['27', '5'], [exported['记录ID'], exported['记录版本']]);
+    assert.equal(exported['单件成本（参考）'], '33.33');
+    assert.equal(exported['单件成本'], undefined);
+});
+
+test('opening an older multi-unit computer reveals the quantity without resetting it', () => {
+    const start = source.indexOf('function toggleModalFields(');
+    const toggle = source.slice(start, source.indexOf("document.addEventListener('click'", start));
+    const fields = {
+        form_status: {value: 'CN_WH'},
+        form_quantity: {value: '3'},
+        modal_qty_container: {style: {}},
+    };
+    vm.runInNewContext(toggle + '\ntoggleModalFields()', {
+        document: {getElementById: id => fields[id] ?? null}, updateModalTotals() {},
+    });
+    assert.equal(fields.form_quantity.value, '3');
+    assert.equal(fields.modal_qty_container.style.display, 'block');
+});
+
+test('Excel upload preserves padded identifiers and reuses the request ID after an unknown result', async () => {
+    const start = source.indexOf('function downloadTemplate(');
+    const upload = source.slice(start, source.indexOf('function exportToExcel(', start));
+    const workbook = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet([['服务编号', '编号', '数量'], [123, '', true], ['', 45, 3]]);
+    sheet.A2.z = '000000';
+    sheet.B3.z = '00000';
+    XLSX.utils.book_append_sheet(workbook, sheet, '导入');
+    const buffer = XLSX.write(workbook, {type: 'array', bookType: 'xlsx'});
+    const file = {name: 'stock.xlsx', size: buffer.byteLength, lastModified: 15};
+    const session = new Map();
+    const requests = [];
+    const notices = [];
+    let reading;
+    const page = vm.createContext({
+        XLSX, input: {files: [file]}, INVENTORY_API_URL: 'api_inventory.php', isFinanceUnlocked: false,
+        crypto: require('node:crypto').webcrypto,
+        sessionStorage: {getItem: key => session.get(key), setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key)},
+        FileReader: class { readAsArrayBuffer() { reading = this.onload({target: {result: buffer}}); } },
+        alert: message => notices.push(message), loadData() {},
+        submitInventoryMutation: async (_, request) => {
+            requests.push(request);
+            if (requests.length === 1) throw new Error('lost response');
+            if (requests.length === 2) return {status: 409, json: async () => ({status: 'error', message: 'busy'})};
+            return {json: async () => ({status: 'success', message: 'ok'})};
+        },
+    });
+    vm.runInContext(upload + '\nhandleExcelUpload({target: input})', page);
+    await reading;
+    vm.runInContext('handleExcelUpload({target: input})', page);
+    await reading;
+    assert.equal(session.size, 1);
+    vm.runInContext('handleExcelUpload({target: input})', page);
+    await reading;
+    const rows = JSON.parse(requests[0].body);
+    assert.equal(rows[0]['服务编号'], '000123');
+    assert.equal(rows[0]['数量'], true);
+    assert.equal(rows[1]['编号'], '00045');
+    assert.equal(rows[1]['数量'], 3);
+    assert.match(notices[0], /未能确认导入结果/);
+    assert.match(requests[0].headers['X-Inventory-Import-Id'], /^[0-9]{13}-[a-f0-9]{32}$/);
+    assert.equal(requests[0].headers['X-Inventory-Import-Id'], requests[1].headers['X-Inventory-Import-Id']);
+    assert.equal(requests[0].headers['X-Inventory-Import-Id'], requests[2].headers['X-Inventory-Import-Id']);
+    assert.equal(session.size, 0);
+});
+
+test('inventory forms show only the appropriate warehouse options each time they open', () => {
+    const choices = ['US', 'TRANSIT', 'CN_WH', 'SOLD', 'PARTS', 'PARTS_SOLD', 'REPAIR', 'REPAIR_DONE'];
+    const options = choices.map(value => ({value, hidden: false, disabled: false}));
+    const fields = new Map([['form_status', {value: '', options}]]);
+    const page = vm.createContext({
+        document: {getElementById(id) {
+            if (!fields.has(id)) fields.set(id, {value: '', classList: {toggle() {}, remove() {}}, reset() {}});
+            return fields.get(id);
+        }},
+        PERM_ADD: 1, PERM_FINANCE: 1, LOCK_TABS: {}, isFinanceUnlocked: true,
+        currentTab: 'PARTS', setTimeout() {}, toggleModalFields() {},
+    });
+    vm.runInContext(save, page);
+    const available = () => options.filter(option => !option.hidden && !option.disabled).map(option => option.value);
+    vm.runInContext('openModal()', page);
+    assert.deepEqual(available(), ['PARTS']);
+    vm.runInContext("currentTab = 'PARTS_SOLD'; editItem({status: 'PARTS_SOLD', quantity: 1})", page);
+    assert.deepEqual(available(), ['PARTS_SOLD']);
+    assert.equal(fields.get('form_status').value, 'PARTS_SOLD');
+    vm.runInContext("currentTab = 'CN_WH'; editItem({status: 'CN_WH', quantity: 1})", page);
+    assert.deepEqual(available(), ['US', 'TRANSIT', 'CN_WH', 'SOLD']);
+    assert.equal(fields.get('form_status').value, 'CN_WH');
+    vm.runInContext("currentTab = 'REPAIR'; openModal()", page);
+    assert.deepEqual(available(), ['REPAIR', 'REPAIR_DONE']);
+    assert.equal(fields.get('form_status').value, 'REPAIR');
+    vm.runInContext("editItem({status: 'REPAIR_DONE', quantity: 1})", page);
+    assert.deepEqual(available(), ['REPAIR', 'REPAIR_DONE']);
+    assert.equal(fields.get('form_status').value, 'REPAIR_DONE');
 });
