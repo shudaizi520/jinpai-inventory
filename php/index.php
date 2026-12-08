@@ -1813,14 +1813,28 @@ if ($is_initial_admin) {
     }
 
     function updateModalTotals() {
-        let qty = parseInt(document.getElementById('form_quantity').value) || 1;
-        let c = parseFloat(document.getElementById('form_unit_cost') ? document.getElementById('form_unit_cost').value : 0) || 0;
-        let f = parseFloat(document.getElementById('form_unit_freight') ? document.getElementById('form_unit_freight').value : 0) || 0;
-        let a = parseFloat(document.getElementById('form_unit_collected').value) || 0;
+        const qty = parseInt(document.getElementById('form_quantity').value) || 1;
+        const item = currentData.find(row => Number(row.id) === Number(document.getElementById('form_id').value));
+        const cost = inventoryTotalFromUnit(document.getElementById('form_unit_cost')?.value, qty, item?.cost_rmb, item?.quantity);
+        const freight = inventoryTotalFromUnit(document.getElementById('form_unit_freight')?.value, qty, item?.freight, item?.quantity);
+        const collected = inventoryTotalFromUnit(document.getElementById('form_unit_collected').value, qty, item?.collected_amount, item?.quantity);
 
-        if(document.getElementById('modal_cost_total')) document.getElementById('modal_cost_total').innerText = '总成本计: ¥' + (c*qty).toFixed(2);
-        if(document.getElementById('modal_freight_total')) document.getElementById('modal_freight_total').innerText = '总运费计: ¥' + (f*qty).toFixed(2);
-        if(document.getElementById('modal_collected_total')) document.getElementById('modal_collected_total').innerText = '总收款计: ¥' + (a*qty).toFixed(2);
+        if(document.getElementById('modal_cost_total')) document.getElementById('modal_cost_total').innerText = '总成本计: ¥' + cost.toFixed(2);
+        if(document.getElementById('modal_freight_total')) document.getElementById('modal_freight_total').innerText = '总运费计: ¥' + freight.toFixed(2);
+        if(document.getElementById('modal_collected_total')) document.getElementById('modal_collected_total').innerText = '总收款计: ¥' + collected.toFixed(2);
+    }
+
+    function inventoryTotalFromUnit(input, quantity, previousTotal, previousQuantity) {
+        const unit = parseFloat(input);
+        const total = Number(previousTotal);
+        if (Number.isFinite(total) && previousQuantity > 0) {
+            const displayedUnit = Number((total / previousQuantity).toFixed(2));
+            // An untouched rounded display value must not replace the exact total.
+            if (displayedUnit === 0 ? input === '' : unit === displayedUnit) {
+                return total * (quantity / previousQuantity);
+            }
+        }
+        return (unit || 0) * quantity;
     }
 
     function openModal() {
@@ -1924,13 +1938,10 @@ if ($is_initial_admin) {
                 .some(field => !Number.isFinite(Number(existingItem[field])));
             fd.set('preserve_finance', unavailableFinance ? '1' : '0');
             const qty = parseInt(fd.get('quantity')) || 1;
-            const uc = parseFloat(fd.get('unit_cost')) || 0;
-            const uf = parseFloat(fd.get('unit_freight')) || 0;
-            const ucol = parseFloat(fd.get('unit_collected')) || 0;
 
-            fd.append('cost_rmb', (uc * qty));
-            fd.append('freight', (uf * qty));
-            fd.append('collected_amount', (ucol * qty));
+            fd.append('cost_rmb', inventoryTotalFromUnit(fd.get('unit_cost'), qty, existingItem?.cost_rmb, existingItem?.quantity));
+            fd.append('freight', inventoryTotalFromUnit(fd.get('unit_freight'), qty, existingItem?.freight, existingItem?.quantity));
+            fd.append('collected_amount', inventoryTotalFromUnit(fd.get('unit_collected'), qty, existingItem?.collected_amount, existingItem?.quantity));
             fd.append('action', 'save');
             fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
@@ -2635,12 +2646,17 @@ if ($is_initial_admin) {
             o["状态"] = sm[r.status] || r.status;
 
             if (sF) {
-                o[isPartsView ? "单件成本" : "成本"] = isPartsView ? (parseFloat(r.cost_rmb) / qty).toFixed(2) : parseFloat(r.cost_rmb);
-                o[isPartsView ? "单件运费" : "运费"] = isPartsView ? (parseFloat(r.freight) / qty).toFixed(2) : parseFloat(r.freight);
+                o["成本"] = parseFloat(r.cost_rmb);
+                o["运费"] = parseFloat(r.freight);
+                o["收款金额"] = parseFloat(r.collected_amount);
+                if (isPartsView) {
+                    o["单件成本"] = (o["成本"] / qty).toFixed(2);
+                    o["单件运费"] = (o["运费"] / qty).toFixed(2);
+                    o["单件收款金额"] = (o["收款金额"] / qty).toFixed(2);
+                }
             }
             o["收货人"] = r.receiver;
             o["备注"] = r.remarks;
-            o[isPartsView ? "单件收款金额" : "收款金额"] = isPartsView ? (parseFloat(r.collected_amount) / qty).toFixed(2) : parseFloat(r.collected_amount);
 
             if (sF) {
                 let isSoldView = ['SOLD', 'PARTS_SOLD', 'REPAIR_DONE'].includes(currentTab);

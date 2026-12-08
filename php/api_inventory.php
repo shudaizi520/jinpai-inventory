@@ -641,32 +641,31 @@ try {
         if (!is_array($rows) || $rows === []) throw new HttpException("无数据");
         if (count($rows) > 500) throw new HttpException("单次最多导入 500 条记录。");
 
-        $success = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $statusLockMap, $user_id, $perm_finance): int {
-            $statusMap = ['美国'=>'US', '国外途中'=>'TRANSIT', '国内仓'=>'CN_WH', '已售'=>'SOLD', '售后维修'=>'REPAIR', '维修完毕'=>'REPAIR_DONE', '零配件仓'=>'PARTS', '已售配件'=>'PARTS_SOLD'];
+        $success = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $user_id, $perm_finance): int {
+            $statusMap = ['美国'=>'US', '美国仓'=>'US', '国外途中'=>'TRANSIT', '国内仓'=>'CN_WH', '已售'=>'SOLD', '售后维修'=>'REPAIR', '维修完毕'=>'REPAIR_DONE', '零配件仓'=>'PARTS', '已售配件'=>'PARTS_SOLD'];
             $success = 0;
 
             foreach ($rows as $row) {
                 if (!is_array($row)) throw new HttpException("导入数据格式无效。");
                 if (empty($row['服务编号']) && empty($row['编号'])) continue;
                 $service_no = bounded_text($row['服务编号'] ?? $row['编号'], '服务编号', 100, true);
-                $status = $statusMap[$row['状态'] ?? '美国仓'] ?? 'US';
-                require_status_access($status, $currUser, $ownerData);
-                $quantityRaw = (isset($row['数量']) && $row['数量'] !== '') ? $row['数量'] : 1;
-                if (filter_var($quantityRaw, FILTER_VALIDATE_INT) === false) throw new HttpException("数量必须是整数。");
-                $qty = (int) $quantityRaw;
-                if ($qty < 1 || $qty > 100000) throw new HttpException("数量必须在 1 到 100000 之间。");
-                $rowBatch = bounded_text($row['批次'] ?? '', '批次', 100);
-                $rowConfig = bounded_text($row['配置'] ?? '', '配置', 255);
-                $rowRemarks = bounded_text($row['备注'] ?? '', '备注', 255);
-                foreach (['单件收款金额', '收款金额', '单件成本', '成本', '人民币成本', '单件运费', '运费'] as $moneyColumn) {
-                    if (isset($row[$moneyColumn]) && $row[$moneyColumn] !== '') {
-                        bounded_money($row[$moneyColumn], $moneyColumn);
-                    }
+                $statusName = $row['状态'] ?? '';
+                if (!is_string($statusName)) throw new HttpException("导入失败：编号【{$service_no}】的仓库状态无效。", 400);
+                $statusName = trim($statusName);
+                $status = $statusMap[$statusName] ?? null;
+                if ($statusName !== '' && $status === null) {
+                    throw new HttpException("导入失败：编号【{$service_no}】的仓库状态无法识别。", 400);
+                }
+                if ($status !== null) {
+                    require_status_access($status, $currUser, $ownerData);
                 }
 
                 // Parts sales are separate history rows; never use a sale as a stock import target.
                 // More than one candidate is ambiguous and must not be silently overwritten.
-                if (in_array($status, ['REPAIR', 'REPAIR_DONE'])) {
+                if ($status === null) {
+                    $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? LIMIT 2");
+                    $stmtCheck->execute([$service_no, $owner_id]);
+                } elseif (in_array($status, ['REPAIR', 'REPAIR_DONE'])) {
                     $stmtCheck = $pdo->prepare("SELECT * FROM inventory_items WHERE service_no = ? AND user_id = ? AND status IN ('REPAIR', 'REPAIR_DONE') LIMIT 2");
                     $stmtCheck->execute([$service_no, $owner_id]);
                 } elseif (in_array($status, ['PARTS', 'PARTS_SOLD'])) {
@@ -681,57 +680,57 @@ try {
                     throw new HttpException("导入失败：编号【{$service_no}】匹配多条记录，请在软件中逐条编辑，避免覆盖错误记录。", 409);
                 }
                 $existsData = $candidates[0] ?? null;
+                $status ??= $existsData['status'] ?? 'US';
+                require_status_access($status, $currUser, $ownerData);
                 if ($existsData) {
                     require_status_access((string) $existsData['status'], $currUser, $ownerData);
                 }
 
-                // --- 修复：合并校验新旧状态的财务锁，只要有一端上锁即全盘拦截，防绕过 ---
-                $target_lock = $statusLockMap[$status] ?? '';
-                $source_lock = $existsData ? ($statusLockMap[$existsData['status']] ?? '') : '';
-                $is_tab_locked = ($target_lock && ($ownerData[$target_lock] ?? 0) == 1) || ($source_lock && ($ownerData[$source_lock] ?? 0) == 1);
+                $quantityRaw = $row['数量'] ?? '';
+                if (is_string($quantityRaw)) $quantityRaw = trim($quantityRaw);
+                if ($quantityRaw === '') $quantityRaw = $existsData['quantity'] ?? 1;
+                if (filter_var($quantityRaw, FILTER_VALIDATE_INT) === false) throw new HttpException("数量必须是整数。");
+                $qty = (int) $quantityRaw;
+                if ($qty < 1 || $qty > 100000) throw new HttpException("数量必须在 1 到 100000 之间。");
+                $rowBatch = bounded_text($row['批次'] ?? '', '批次', 100);
+                $rowConfig = bounded_text($row['配置'] ?? '', '配置', 255);
+                $rowRemarks = bounded_text($row['备注'] ?? '', '备注', 255);
 
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
                 if ($existsData) {
                     require_financial_status_transition($ownerData, (string) $existsData['status'], $status, $unlocked);
                 }
-                $can_edit_finance = ($perm_finance == 1) && !($is_tab_locked && !$unlocked);
+                $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$status, $existsData['status'] ?? $status], $unlocked);
 
-                // --- 修复：提取旧数量用于等比缩放，防止历史账本被暴跌稀释 ---
-                $old_qty = ($existsData && $existsData['quantity'] > 0) ? $existsData['quantity'] : 1;
-                $fallback_collected = $existsData ? (($existsData['collected_amount'] / $old_qty) * $qty) : 0;
-
-                $collected = $can_edit_finance
-                    ? ((isset($row['单件收款金额']) && $row['单件收款金额'] !== '') ? (float) $row['单件收款金额'] * $qty : ((isset($row['收款金额']) && $row['收款金额'] !== '') ? (float) $row['收款金额'] : $fallback_collected))
-                    : $fallback_collected;
+                $old_qty = max(1, (int) ($existsData['quantity'] ?? 1));
+                $amounts = [];
+                foreach ([
+                    'cost_rmb' => ['成本' => 1, '人民币成本' => 1, '单件成本' => $qty],
+                    'freight' => ['运费' => 1, '单件运费' => $qty],
+                    'collected_amount' => ['收款金额' => 1, '单件收款金额' => $qty],
+                ] as $field => $columns) {
+                    $imported = null;
+                    foreach ($columns as $column => $multiplier) {
+                        if (!isset($row[$column]) || $row[$column] === '') continue;
+                        bounded_money($row[$column], $column);
+                        $imported ??= (float) $row[$column] * $multiplier;
+                    }
+                    $fallback = (float) ($existsData[$field] ?? 0) * ($qty / $old_qty);
+                    $amount = $can_edit_finance ? ($imported ?? $fallback) : $fallback;
+                    $amounts[$field] = bounded_money($amount, array_key_first($columns));
+                }
+                ['cost_rmb' => $cost, 'freight' => $freight, 'collected_amount' => $collected] = $amounts;
 
                 $rec = bounded_text($row['收货人'] ?? ($existsData['receiver'] ?? ''), '收货人', 100);
-                $collected = bounded_money($collected, '收款金额');
                 if (in_array($status, ['SOLD', 'PARTS_SOLD']) && (empty($rec) || $collected <= 0)) {
                     throw new HttpException("安全拦截：导入失败！编号 [{$service_no}] 流转至已售必须填写收货人和有效收款金额！");
                 }
 
                 if ($existsData) {
-                    if ($can_edit_finance) {
-                        $fallback_cost = ($existsData['cost_rmb'] / $old_qty) * $qty;
-                        $fallback_freight = ($existsData['freight'] / $old_qty) * $qty;
-
-                        $cost = (isset($row['单件成本']) && $row['单件成本'] !== '') ? (float)$row['单件成本'] * $qty : ((isset($row['成本']) && $row['成本'] !== '') ? (float)$row['成本'] : ((isset($row['人民币成本']) && $row['人民币成本'] !== '') ? (float)$row['人民币成本'] : $fallback_cost));
-                        $freight = (isset($row['单件运费']) && $row['单件运费'] !== '') ? (float)$row['单件运费'] * $qty : ((isset($row['运费']) && $row['运费'] !== '') ? (float)$row['运费'] : $fallback_freight);
-                    } else {
-                        // --- 修复：无权限修改时，也必须跟随数量等比缩放 ---
-                        $cost = ($existsData['cost_rmb'] / $old_qty) * $qty;
-                        $freight = ($existsData['freight'] / $old_qty) * $qty;
-                    }
-
-                    // === 核心修复：只有当状态发生真正改变时，才更新流转时间。否则强制保留原本的历史时间，防止财务报表日期被摧毁 ===
-                    // === 核心修复：只有当状态发生真正改变时，才更新流转时间。否则强制保留原本的历史时间，防止财务报表日期被摧毁 ===
-
                     // 【安全修复】：安全提取 Excel 数据，若表格未填写这些列，强制保留数据库原有的历史数据，绝不强行清空
                     $batch_no = array_key_exists('批次', $row) ? $rowBatch : bounded_text($existsData['batch_no'] ?? '', '批次', 100);
                     $config_desc = array_key_exists('配置', $row) ? $rowConfig : bounded_text($existsData['config_desc'] ?? '', '配置', 255);
                     $remarks = array_key_exists('备注', $row) ? $rowRemarks : bounded_text($existsData['remarks'] ?? '', '备注', 255);
-                    $cost = bounded_money($cost, '成本');
-                    $freight = bounded_money($freight, '运费');
 
                     if ($existsData['status'] !== $status) {
                         $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET batch_no=?, quantity=?, config_desc=?, status=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id=? AND user_id=?");
@@ -744,22 +743,6 @@ try {
                     $afterItem = require_tenant_item($pdo, (int) $existsData['id'], $owner_id, true);
                     record_audit_event($pdo, $owner_id, $currUser, 'inventory.import', 'inventory', (int) $existsData['id'], $existsData, $afterItem);
                 } else {
-                    // 1. 处理敏感的财务字段（受限）
-                    if ($can_edit_finance) {
-                        $cost = (isset($row['单件成本']) && $row['单件成本'] !== '') ? (float)$row['单件成本'] * $qty : ((isset($row['成本']) && $row['成本'] !== '') ? (float)$row['成本'] : ((isset($row['人民币成本']) && $row['人民币成本'] !== '') ? (float)$row['人民币成本'] : 0));
-                        $freight = (isset($row['单件运费']) && $row['单件运费'] !== '') ? (float)$row['单件运费'] * $qty : ((isset($row['运费']) && $row['运费'] !== '') ? (float)$row['运费'] : 0);
-                    } else {
-                        $cost = 0; $freight = 0;
-                    }
-
-                    $collected = $can_edit_finance
-                        ? ((isset($row['单件收款金额']) && $row['单件收款金额'] !== '') ? (float) $row['单件收款金额'] * $qty : ((isset($row['收款金额']) && $row['收款金额'] !== '') ? (float) $row['收款金额'] : 0))
-                        : 0;
-
-                    $cost = bounded_money($cost, '成本');
-                    $freight = bounded_money($freight, '运费');
-                    $collected = bounded_money($collected, '收款金额');
-                    require_sold_record_details($status, $rec, $collected);
                     $stmtInsert = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, config_desc, status, status_date, status_timestamp, cost_rmb, freight, receiver, remarks, collected_amount) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?)");
                     $stmtInsert->execute([$owner_id, $service_no, $rowBatch, $qty, $rowConfig, $status, $cost, $freight, $rec, $rowRemarks, $collected]);
                     $createdId = (int) $pdo->lastInsertId();

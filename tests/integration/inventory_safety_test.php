@@ -9,6 +9,58 @@ function safety_import(string $baseUrl, array $rows, array &$cookies, string $cs
         json_encode($rows, JSON_THROW_ON_ERROR), ['Content-Type: application/json', 'X-CSRF-Token: ' . $csrf], $cookies));
 }
 
+test('import trims known warehouses and preserves blank stock fields on existing rows', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE inventory_items SET status='CN_WH' WHERE service_no='OWNER-A-ITEM'");
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $result = safety_import($baseUrl, [
+            ['服务编号'=>'OWNER-A-ITEM', '状态'=>' 国内仓 ', '备注'=>'warehouse'],
+            ['服务编号'=>'OWNER-A-PART', '状态'=>'零配件仓', '数量'=>' ', '备注'=>'stock'],
+            ['服务编号'=>'OWNER-A-ITEM', '状态'=>'', '备注'=>'keep warehouse'],
+            ['服务编号'=>'NEW-STOCK'],
+            ['服务编号'=>'TEMPLATE-STOCK', '状态'=>'美国仓'],
+        ], $cookies, $session['csrf']);
+        assert_same('success', $result['status']);
+        assert_same('CN_WH', $pdo->query("SELECT status FROM inventory_items WHERE service_no='OWNER-A-ITEM'")->fetchColumn());
+        $part = $pdo->query("SELECT quantity, cost_rmb, remarks FROM inventory_items WHERE service_no='OWNER-A-PART'")->fetch();
+        assert_same(3, (int) $part['quantity']);
+        assert_same('300.00', $part['cost_rmb']);
+        assert_same('stock', $part['remarks']);
+        assert_same(2, (int) $pdo->query("SELECT COUNT(*) FROM inventory_items WHERE service_no IN ('NEW-STOCK', 'TEMPLATE-STOCK') AND status='US' AND quantity=1")->fetchColumn());
+    });
+});
+
+test('an unknown warehouse aborts import without committing earlier rows', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $before = $pdo->query('SELECT * FROM inventory_items ORDER BY id')->fetchAll();
+        $result = safety_import($baseUrl, [
+            ['服务编号'=>'NEW-STOCK', '状态'=>'美国'],
+            ['服务编号'=>'OWNER-A-ITEM', '状态'=>'国内仓库'],
+        ], $cookies, $session['csrf']);
+        assert_same('error', $result['status']);
+        assert_same($before, $pdo->query('SELECT * FROM inventory_items ORDER BY id')->fetchAll());
+    });
+});
+
+test('import prefers exact totals and still supports workbooks with only unit prices', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $result = safety_import($baseUrl, [
+            ['服务编号'=>'OWNER-A-PART', '状态'=>'零配件仓', '数量'=>3,
+                '成本'=>100, '运费'=>2, '收款金额'=>0, '单件成本'=>33.33, '单件运费'=>0.67, '单件收款金额'=>1],
+            ['服务编号'=>'PART-LEGACY', '状态'=>'零配件仓', '数量'=>3,
+                '单件成本'=>20, '单件运费'=>1.50, '单件收款金额'=>22],
+        ], $cookies, $session['csrf']);
+        assert_same('success', $result['status']);
+        assert_same(['100.00', '2.00', '0.00'], $pdo->query("SELECT cost_rmb, freight, collected_amount FROM inventory_items WHERE service_no='OWNER-A-PART'")->fetch(PDO::FETCH_NUM));
+        assert_same(['60.00', '4.50', '66.00'], $pdo->query("SELECT cost_rmb, freight, collected_amount FROM inventory_items WHERE service_no='PART-LEGACY'")->fetch(PDO::FETCH_NUM));
+    });
+});
+
 test('parts import updates remaining stock without overwriting a partial sale', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
         $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
