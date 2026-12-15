@@ -14,6 +14,7 @@ const API_READ_ACTIONS = [
 ];
 
 const API_KNOWN_ACTIONS = [
+    'inventory_draft',
     'heartbeat',
     'check_update',
     'list',

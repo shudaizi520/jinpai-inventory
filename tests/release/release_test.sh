@@ -4,11 +4,11 @@ set -eu
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root_dir"
 
-for file in README.md SECURITY.md LICENSE .github/workflows/ci.yml scripts/backup.sh scripts/restore.sh php/assets/inventory-logo.svg; do
+for file in README.md SECURITY.md LICENSE .github/workflows/ci.yml scripts/backup.sh scripts/restore.sh php/assets/inventory-logo.svg php/assets/warehouse.svg php/assets/workstation.css php/assets/inventory-drafts.js; do
     test -s "$file" || { echo "Missing release file: $file" >&2; exit 1; }
 done
 
-for file in php/lib/migrations.php php/lib/auth.php php/lib/inventory_consistency.php php/lib/audit.php; do
+for file in php/lib/migrations.php php/lib/auth.php php/lib/inventory_consistency.php php/lib/inventory_drafts.php php/lib/audit.php; do
     test -s "$file" || { echo "Missing integrity runtime file: $file" >&2; exit 1; }
 done
 

@@ -61,7 +61,15 @@ test('inventory input rejects invalid status and oversized or invalid values', f
     assert_throws(fn () => validate_inventory_input(['service_no' => 'x', 'status' => 'US', 'quantity' => 1, 'cost_rmb' => '-1']), RuntimeException::class);
 });
 
-test('financial masking removes every monetary value', function (): void {
+test('inventory text limits count Chinese and supplementary characters like the database', function (): void {
+    $remarks = str_repeat('中', 253) . "\n📦";
+    assert_same($remarks, bounded_text($remarks, '备注', 255));
+    assert_same(str_repeat('号', 100), bounded_text(str_repeat('号', 100), '服务编号', 100));
+    assert_throws(fn () => bounded_text($remarks . '字', '备注', 255), RuntimeException::class);
+    assert_throws(fn () => bounded_text("\xff", '备注', 255), RuntimeException::class);
+});
+
+test('financial masking keeps freight and receipts visible', function (): void {
     assert_true(function_exists('mask_financial_fields'), 'mask_financial_fields() is missing');
     $masked = mask_financial_fields([
         'cost_rmb' => '100',
@@ -71,8 +79,8 @@ test('financial masking removes every monetary value', function (): void {
         'service_no' => 'SV-1',
     ]);
     assert_same('***', $masked['cost_rmb']);
-    assert_same('***', $masked['freight']);
-    assert_same('***', $masked['collected_amount']);
+    assert_same('20', $masked['freight']);
+    assert_same('180', $masked['collected_amount']);
     assert_same('***', $masked['profit']);
     assert_same('SV-1', $masked['service_no']);
 });
@@ -83,6 +91,10 @@ test('restricted financial writes preserve every hidden monetary value', functio
     $existing = ['cost_rmb' => '100.00', 'freight' => '20.00', 'collected_amount' => '180.00', 'quantity' => 2];
     assert_same(
         ['cost_rmb' => 200.0, 'freight' => 40.0, 'collected_amount' => 360.0],
+        financial_values_for_write(['quantity'=>4], $existing, false)
+    );
+    assert_same(
+        ['cost_rmb' => 200.0, 'freight' => 0.0, 'collected_amount' => 0.0],
         financial_values_for_write($posted, $existing, false)
     );
     assert_same(

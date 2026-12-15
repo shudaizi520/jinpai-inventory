@@ -128,7 +128,7 @@ test('audit financial values follow the current warehouse lock', function (): vo
         assert_true(is_array($event));
         assert_same('***', $event['before_json']['cost_rmb']);
         assert_same('***', $event['after_json']['cost_rmb']);
-        assert_same('***', $event['after_json']['freight']);
+        assert_same('6.78', (string)$event['after_json']['freight']);
 
         $pdo->exec('UPDATE users SET lock_tab_us=0 WHERE id=10');
         $log = endpoint_json(endpoint_http_request($baseUrl . '/api_inventory.php?action=list_audit_events&page=1&limit=20', 'GET', null, [], $owner['cookies']));

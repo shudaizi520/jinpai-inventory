@@ -37,11 +37,8 @@ jobs:
         run: find php tests scripts -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Unit tests
         run: php tests/run.php
-      - name: Browser refresh regression tests
-        run: |
-          node tests/browser/refresh_test.cjs
-          node tests/browser/financial_transition_test.cjs
-          node tests/browser/masked_save_test.cjs
+      - name: Browser regression tests
+        run: for file in tests/browser/*_test.cjs; do node "$file" || exit 1; done
       - name: Integration tests
         env:
           TEST_DB_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4

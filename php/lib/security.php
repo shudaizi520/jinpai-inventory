@@ -104,25 +104,18 @@ function client_ip(array $server, array $trustedProxies): string
     return $remote;
 }
 
+const LOGIN_PASSWORD_MIN_LENGTH = 6;
+
 function validate_password(string $password): array
 {
     $errors = [];
-    $length = strlen($password);
-
-    if ($length < 12) {
-        $errors[] = '密码至少需要 12 个字符。';
-    }
-    if ($length > 128) {
-        $errors[] = '密码不能超过 128 个字符。';
-    }
-
-    $categories = 0;
-    $categories += preg_match('/[a-z]/', $password) === 1 ? 1 : 0;
-    $categories += preg_match('/[A-Z]/', $password) === 1 ? 1 : 0;
-    $categories += preg_match('/[0-9]/', $password) === 1 ? 1 : 0;
-    $categories += preg_match('/[^a-zA-Z0-9]/', $password) === 1 ? 1 : 0;
-    if ($length >= 12 && $categories < 3) {
-        $errors[] = '密码需包含字母、数字或符号中的至少三类。';
+    // Count Unicode characters without requiring mbstring in the PHP image.
+    if (strlen($password) > 128) {
+        $errors[] = '密码不能超过 128 字节。';
+    } elseif (str_contains($password, "\0") || preg_match('/\S/u', $password) !== 1) {
+        $errors[] = '请输入有效密码，不能全部为空白。';
+    } elseif (preg_match_all('/./us', $password) < LOGIN_PASSWORD_MIN_LENGTH) {
+        $errors[] = '密码至少需要 ' . LOGIN_PASSWORD_MIN_LENGTH . ' 个字符。';
     }
 
     return ['valid' => $errors === [], 'errors' => $errors];

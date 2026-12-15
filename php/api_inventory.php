@@ -37,7 +37,6 @@ $perm_download_tpl = intval($currUser['perm_download_tpl'] ?? 1);
 $perm_import = intval($currUser['perm_import'] ?? 1);
 $perm_add = intval($currUser['perm_add'] ?? 1);
 $perm_export = intval($currUser['perm_export'] ?? 1);
-$perm_history_view = intval($currUser['perm_history_view'] ?? 999);
 
 // 提前提取主账号 (Owner) 数据，用于判断各个仓库的独立保险箱锁
 $stmtOwner = $pdo->prepare("SELECT * FROM users WHERE id = ? AND parent_id = 0");
@@ -89,7 +88,11 @@ if ($action === 'check_update') {
 // ---------------------------------
 
 try {
-    if ($action === 'list_audit_events') {
+    if ($action === 'inventory_draft') {
+        require_once __DIR__ . '/lib/inventory_drafts.php';
+        echo json_encode(['status'=>'success'] + inventory_draft_request($pdo, $currUser, $ownerData, $_POST));
+    }
+    elseif ($action === 'list_audit_events') {
         if ($parent_id > 0) throw new HttpException('员工账号无权查看操作日志。', 403);
         $page = positive_int_input($_GET['page'] ?? 1, '页码', 100000);
         $limit = positive_int_input($_GET['limit'] ?? 20, '每页数量', 100);
@@ -105,6 +108,9 @@ try {
                 $canView = in_array($status, $allowed, true)
                     && can_manage_financial_values($perm_finance, $ownerData, [$status], $unlocked);
                 if (!$canView) $event[$snapshotField] = mask_financial_fields($snapshot);
+                if (!in_array($status, $allowed, true)) {
+                    foreach (['freight', 'collected_amount'] as $key) $event[$snapshotField][$key] = '***';
+                }
             }
         }
         unset($event);
@@ -163,24 +169,7 @@ try {
         $offset = ($page - 1) * $limit;
 
         $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
-        $date_condition = "";
-
-        // 改为直接读取已提取好的主账号锁定状态
-        $lock_tab_sold = $ownerData['lock_tab_sold'] ?? 0;
-        $lock_tab_parts_sold = $ownerData['lock_tab_parts_sold'] ?? 0; // 【安全修复8】：新增单独读取已售配件仓的锁
-
-        if ($status === 'SOLD' || $status === 'PARTS_SOLD') {
-            // 【安全修复8】：精准匹配对应的锁，防止看配件仓的时候读错锁导致历史销量完全泄露
-            $current_lock = ($status === 'SOLD') ? $lock_tab_sold : $lock_tab_parts_sold;
-
-            if ($current_lock == 1 && !$unlocked) {
-                $date_condition = " AND status_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)";
-            } else {
-                if ($parent_id > 0 && $perm_history_view != 999 && $perm_history_view > 0) {
-                    $date_condition = " AND status_date >= DATE_SUB(CURRENT_DATE(), INTERVAL " . $perm_history_view . " MONTH)";
-                }
-            }
-        }
+        $date_condition = inventory_history_condition($status, $currUser, $ownerData, $unlocked);
 
         $summary = ['tc' => 0, 'tf' => 0, 'total_count' => 0, 'tp' => 0, 'years' => [], 'months' => []];
         $baseWhere = "WHERE status = ? AND user_id = ?" . $date_condition;
@@ -217,8 +206,8 @@ try {
         $params = [$status, $owner_id];
 
         if ($keyword !== '') {
-            $where .= " AND (service_no LIKE ? OR receiver LIKE ? OR batch_no LIKE ? OR config_desc LIKE ? OR remarks LIKE ? OR status_date LIKE ?)";
-            $kw = "%$keyword%";
+            $where .= " AND (service_no LIKE ? ESCAPE '!' OR receiver LIKE ? ESCAPE '!' OR batch_no LIKE ? ESCAPE '!' OR config_desc LIKE ? ESCAPE '!' OR remarks LIKE ? ESCAPE '!' OR status_date LIKE ? ESCAPE '!')";
+            $kw = '%' . strtr($keyword, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             array_push($params, $kw, $kw, $kw, $kw, $kw, $kw);
         }
 
@@ -255,7 +244,6 @@ try {
             unset($row);
 
             $summary['tc'] = '***';
-            $summary['tf'] = '***';
             $summary['tp'] = '***';
             if (isset($summary['years'])) {
                 foreach ($summary['years'] as &$y) { $y['profit'] = '***'; }
@@ -275,29 +263,18 @@ try {
         $versions = parse_version_map($_POST['versions'] ?? null, $ids);
         $new_status = (string) ($_POST['status'] ?? '');
         require_status_access($new_status, $currUser, $ownerData);
-        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $ids, $versions, $new_status, $currUser, $ownerData, $owner_id, $statusLockMap, $user_id): void {
+        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $ids, $versions, $new_status, $currUser, $ownerData, $owner_id): void {
         $batchItems = load_tenant_items($pdo, $ids, $owner_id, true);
         foreach ($batchItems as $batchItem) {
             require_status_access((string) $batchItem['status'], $currUser, $ownerData);
             require_expected_version($batchItem, $versions[(int) $batchItem['id']]);
             require_inventory_workflow_transition($batchItem['status'], $new_status, allowPartsReturn: true);
             inventory_quantity($batchItem['quantity'], $new_status);
-            require_financial_status_transition($ownerData, (string) $batchItem['status'], $new_status,
-                ($_SESSION['finance_unlocked_' . $user_id] ?? false) === true);
+            require_sold_record_details($new_status, (string) $batchItem['receiver'], (float) $batchItem['collected_amount']);
         }
         require_unique_main_flow_transition($pdo, $owner_id, $ids, $new_status);
         if ($ids !== []) {
             $inQuery = implode(',', array_fill(0, count($ids), '?'));
-
-            // 防绕过：强制拦截无资料设备进入已售仓
-            if (in_array($new_status, ['SOLD', 'PARTS_SOLD'])) {
-                $checkParams = array_merge($ids, [$owner_id]);
-                $stmtCheck = $pdo->prepare("SELECT id FROM inventory_items WHERE id IN ($inQuery) AND user_id = ? AND (receiver IS NULL OR receiver = '' OR collected_amount <= 0)");
-                $stmtCheck->execute($checkParams);
-                if ($stmtCheck->fetchColumn()) {
-                    throw new HttpException("安全拦截：部分设备缺失收货人或收款金额，拒绝流转至已售！");
-                }
-            }
 
             $params = array_merge([$new_status], $ids, [$owner_id]);
             $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version = row_version + 1 WHERE id IN ($inQuery) AND user_id = ?");
@@ -327,7 +304,7 @@ try {
         }
         $maxBatchQuantity = max(array_map(static fn (array $item): int => (int) $item['quantity'], $batchItems));
 
-        if (isset($_POST['update_cost']) || isset($_POST['update_freight']) || isset($_POST['update_collected_amount'])) {
+        if (isset($_POST['update_cost'])) {
             if ($perm_finance == 0) throw new HttpException("安全拦截：您没有修改财务数据的权限！");
 
             // 校验当前这批设备所在的仓库是否被锁
@@ -351,13 +328,13 @@ try {
         // 核心修改：利用 SQL 语句在底层自动将输入的单价乘以设备本身的 quantity 数量
         if (isset($_POST['update_cost'])) {
             $updates[] = "cost_rmb = quantity * ?";
-            $unitCost = bounded_money($_POST['unit_cost'] ?? 0, '单件成本');
+            $unitCost = bounded_money($_POST['unit_cost'] ?? null, '单件成本', true);
             bounded_money($unitCost * $maxBatchQuantity, '总成本');
             $params[] = $unitCost;
         }
         if (isset($_POST['update_freight'])) {
             $updates[] = "freight = quantity * ?";
-            $unitFreight = bounded_money($_POST['unit_freight'] ?? 0, '单件运费');
+            $unitFreight = bounded_money($_POST['unit_freight'] ?? null, '单件运费', true);
             bounded_money($unitFreight * $maxBatchQuantity, '总运费');
             $params[] = $unitFreight;
         }
@@ -365,7 +342,7 @@ try {
         if (isset($_POST['update_remarks'])) { $updates[] = "remarks = ?"; $params[] = bounded_text($_POST['remarks'] ?? '', '备注', 255); }
         if (isset($_POST['update_collected_amount'])) {
             $updates[] = "collected_amount = quantity * ?";
-            $unitCollected = bounded_money($_POST['unit_collected'] ?? 0, '单件收款金额');
+            $unitCollected = bounded_money($_POST['unit_collected'] ?? null, '单件收款金额', true);
             bounded_money($unitCollected * $maxBatchQuantity, '总收款金额');
             $params[] = $unitCollected;
         }
@@ -448,11 +425,7 @@ try {
         $receiver = bounded_text($_POST['receiver'] ?? '', '收货人', 100, true);
         $unit_collected = bounded_money($_POST['unit_collected'] ?? 0, '单件收款金额');
 
-        $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
-        if (!can_manage_financial_values($perm_finance, $ownerData, ['PARTS', 'PARTS_SOLD'], $unlocked)) {
-            throw new HttpException("安全拦截：配件出库涉及财务数据，请先取得财务权限并解锁相关仓库！");
-        }
-
+        // Staff enter receipts only. The server allocates the stored cost and freight.
         with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $id, $expectedVersion, $owner_id, $dispatch_qty, $receiver, $unit_collected, $currUser): void {
             $item = require_tenant_item($pdo, $id, $owner_id, true);
             require_expected_version($item, $expectedVersion);
@@ -510,9 +483,14 @@ try {
         $expectedVersion = $id !== ''
             ? positive_int_input($_POST['row_version'] ?? null, '记录版本')
             : null;
-        $preserveFinance = ($_POST['preserve_finance'] ?? '') === '1';
+        // Older open tabs submit zero for values that used to be hidden.
+        $legacyMasked = ($_POST['preserve_finance'] ?? '') === '1';
+        foreach (['cost_rmb', 'freight', 'collected_amount'] as $field) {
+            if ($legacyMasked || !array_key_exists($field, $_POST)) unset($input[$field]);
+        }
+        $preserveCost = $legacyMasked || ($_POST['preserve_cost'] ?? '') === '1';
 
-        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $owner_id, $id, $expectedVersion, $new_status, $service_no, $currUser, $ownerData, $user_id, $perm_finance, $input, $qty, $preserveFinance): void {
+        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $owner_id, $id, $expectedVersion, $new_status, $service_no, $currUser, $ownerData, $user_id, $perm_finance, $input, $qty, $preserveCost): void {
             $item = $id !== '' ? require_tenant_item($pdo, (int) $id, $owner_id, true) : null;
             if ($item !== null) {
                 require_status_access($item['status'], $currUser, $ownerData);
@@ -535,15 +513,15 @@ try {
             if ($item !== null) {
                 // 重新校验财务权限
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
-                require_financial_status_transition($ownerData, (string) $item['status'], $new_status, $unlocked);
+                require_transfer_cost_authorization($ownerData, $perm_finance, $item, $new_status,
+                    $preserveCost ? null : ($input['cost_rmb'] ?? null), $unlocked);
                 $can_edit_finance = can_manage_financial_values(
                     $perm_finance,
                     $ownerData,
                     [(string) $item['status'], $new_status],
                     $unlocked
                 );
-                // A retry may unlock a transition, but must not turn masked form values into financial edits.
-                $financial = financial_values_for_write($input, $item, $can_edit_finance && !$preserveFinance);
+                $financial = financial_values_for_write($input, $item, $can_edit_finance && !$preserveCost);
                 $cost_rmb = $financial['cost_rmb'];
                 $freight = $financial['freight'];
                 $collected = $financial['collected_amount'];
@@ -582,26 +560,15 @@ try {
         $id = positive_int_input($_POST['id'] ?? null, '记录编号');
         $expectedVersion = positive_int_input($_POST['row_version'] ?? null, '记录版本');
         require_status_access($new_status, $currUser, $ownerData);
-        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $id, $expectedVersion, $owner_id, $new_status, $currUser, $ownerData, $statusLockMap, $user_id): void {
+        with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $id, $expectedVersion, $owner_id, $new_status, $currUser, $ownerData): void {
         $item = require_tenant_item($pdo, $id, $owner_id, true);
         require_expected_version($item, $expectedVersion);
         require_status_access((string) $item['status'], $currUser, $ownerData);
         require_inventory_workflow_transition($item['status'], $new_status, allowPartsReturn: true);
         inventory_quantity($item['quantity'], $new_status);
 
-        require_financial_status_transition($ownerData, (string) $item['status'], $new_status,
-            ($_SESSION['finance_unlocked_' . $user_id] ?? false) === true);
+        require_sold_record_details($new_status, (string) $item['receiver'], (float) $item['collected_amount']);
         require_unique_main_flow_transition($pdo, $owner_id, [$id], $new_status);
-
-        // --- 新增：安全拦截，防止无资料强制流转至已售 ---
-        if (in_array($new_status, ['SOLD', 'PARTS_SOLD'])) {
-            $stmtCheck = $pdo->prepare("SELECT id FROM inventory_items WHERE id = ? AND user_id = ? AND (receiver IS NULL OR receiver = '' OR collected_amount <= 0)");
-            $stmtCheck->execute([$id, $owner_id]);
-            if ($stmtCheck->fetchColumn()) {
-                throw new HttpException("安全拦截：该设备缺失收货人或收款金额，拒绝流转至已售！");
-            }
-        }
-        // ------------------------------------------------
 
         $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id = ? AND user_id = ?");
         $stmt->execute([$new_status, $id, $owner_id]);
@@ -661,7 +628,7 @@ try {
         }
         $retryPrefix = "inventory-import:{$user_id}:";
         $requestHash = hash('sha256', $json);
-        [$success, $unchanged] = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $user_id, $perm_finance, $requestId, $requestHash, $retryPrefix): array {
+        [$success, $unchanged] = with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $rows, $owner_id, $currUser, $ownerData, $user_id, $perm_finance, $perm_edit, $requestId, $requestHash, $retryPrefix): array {
             if ($requestId !== '') {
                 $cached = $pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
                 $cached->execute([$retryPrefix . $requestId]);
@@ -678,7 +645,9 @@ try {
             $success = 0;
             $unchanged = 0;
 
+            $position = 0;
             foreach ($rows as $row) {
+                $position++;
                 if (!is_array($row)) throw new HttpException("导入数据格式无效。");
                 $recordId = $row['记录ID'] ?? '';
                 $recordVersion = $row['记录版本'] ?? '';
@@ -687,8 +656,10 @@ try {
                 $service_no = bounded_text($row['服务编号'] ?? '', '服务编号', 100);
                 if ($service_no === '') $service_no = bounded_text($row['编号'] ?? '', '服务编号', 100);
                 if ($service_no === '') {
-                    if ($hasReference || $operation !== '') {
-                        throw new HttpException('带记录版本或操作的行必须填写服务编号。', 400);
+                    foreach ($row as $value) {
+                        if ($value !== null && (!is_string($value) || trim($value) !== '')) {
+                            throw new HttpException("第 {$position} 条数据缺少服务编号，未导入任何记录。", 400);
+                        }
                     }
                     continue;
                 }
@@ -749,7 +720,7 @@ try {
                 $remarks = bounded_text(array_key_exists('备注', $row) ? $row['备注'] : ($existsData['remarks'] ?? ''), '备注', 255);
 
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
-                require_financial_status_transition($ownerData, $source, $status, $unlocked);
+                if ($source !== $status && !$perm_edit) throw new HttpException('没有流转设备的权限。', 403);
                 $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$status, $source], $unlocked);
 
                 $old_qty = max(1, (int) ($existsData['quantity'] ?? 1));
@@ -775,7 +746,10 @@ try {
                         }
                     }
                     $fallback = in_array($status, INVENTORY_PART_STATUSES, true) ? $previousTotal * ($qty / $old_qty) : $previousTotal;
-                    $amount = $can_edit_finance ? ($imported ?? $fallback) : $fallback;
+                    if ($field === 'cost_rmb' && $existsData) {
+                        require_transfer_cost_authorization($ownerData, $perm_finance, $existsData, $status, $imported, $unlocked);
+                    }
+                    $amount = $field === 'cost_rmb' && !$can_edit_finance ? $fallback : ($imported ?? $fallback);
                     $amounts[$field] = bounded_money($amount, array_key_first($columns));
                 }
                 ['cost_rmb' => $cost, 'freight' => $freight, 'collected_amount' => $collected] = $amounts;
@@ -818,6 +792,7 @@ try {
                 }
                 $success++;
             }
+            if (!$success && !$unchanged) throw new HttpException('表格没有可导入的数据。', 400);
             if ($requestId !== '') {
                 // Write the receipt in the same transaction as the imported rows.
                 $pdo->prepare('DELETE FROM app_settings WHERE setting_key LIKE ? AND updated_at < CURRENT_TIMESTAMP - INTERVAL 2 DAY')

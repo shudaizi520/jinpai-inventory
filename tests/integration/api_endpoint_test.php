@@ -134,7 +134,10 @@ function endpoint_database(callable $test, bool $seedFixtures = true): void
 
     $serverCommand = trim((string) (getenv('TEST_PHP_SERVER_COMMAND') ?: PHP_BINARY));
     $command = preg_split('/\s+/', $serverCommand) ?: [PHP_BINARY];
-    $serverPort = random_int(20000, 45000);
+    // Let the OS choose an available loopback port for each isolated PHP server.
+    $listener = stream_socket_server('tcp://127.0.0.1:0');
+    if (!$listener) throw new TestFailure('Cannot allocate a local test port');
+    $serverPort = (int) substr(strrchr(stream_socket_get_name($listener, false), ':'), 1);
     $sessionDirectory = sys_get_temp_dir() . '/inventory-endpoint-sessions-' . $suffix;
     mkdir($sessionDirectory, 0700, true);
     array_push($command, '-d', 'session.save_path=' . $sessionDirectory, '-S', '127.0.0.1:' . $serverPort, '-t', dirname(__DIR__, 2) . '/php');
@@ -147,6 +150,7 @@ function endpoint_database(callable $test, bool $seedFixtures = true): void
     $environment['DB_PASSWORD'] = $databasePassword;
     $environment['APP_TIMEZONE'] = 'UTC';
     $environment['SESSION_COOKIE_SECURE'] = 'false';
+    fclose($listener);
     $process = proc_open($command, [
         0 => ['pipe', 'r'],
         1 => ['file', $logFile, 'a'],
@@ -242,6 +246,126 @@ test('fresh http installation guides the owner through one-time administrator se
     }, false);
 });
 
+test('inline unlock reauthenticates an expired editor and returns its draft without visiting the login page', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $password = bin2hex(random_bytes(12));
+        $pdo->prepare('UPDATE users SET password=? WHERE id=11')->execute([password_hash($password, PASSWORD_DEFAULT)]);
+        $username = $pdo->query('SELECT username FROM users WHERE id=11')->fetchColumn();
+        $session = endpoint_login($baseUrl, $username, $password);
+        $cookies = $session['cookies'];
+        $slot = bin2hex(random_bytes(16));
+        $draft = ['mode'=>'new','tab'=>'US','versions'=>[], 'fields'=>['form_remarks'=>'继续编辑']];
+        $base = ['action'=>'inventory_draft', 'slot'=>$slot];
+        $api = $baseUrl.'/api_inventory.php';
+        $save = endpoint_form_request($api, $base + ['op'=>'put', 'draft'=>json_encode($draft)], $cookies, $session['csrf']);
+        assert_same('success', endpoint_json($save)['status']);
+
+        // The form is still open in the tab, but the server login no longer exists.
+        $cookies = [];
+        $url = $baseUrl.'/login.php?unlock=1';
+        $prepare = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies));
+        $form = ['username'=>$username, 'user_id'=>11, 'password'=>$password, '_csrf_token'=>$prepare['csrf']];
+        $unlock = endpoint_form_request($url, $form, $cookies);
+        assert_same(200, $unlock['status']);
+        assert_same('success', endpoint_json($unlock)['status']);
+        $index = endpoint_http_request($baseUrl.'/index.php', 'GET', null, [], $cookies);
+        assert_same(200, $index['status']);
+        assert_true(str_contains($index['body'], "localStorage.removeItem('sys_global_locked')"), 'Fresh workbench should release locked tabs');
+        assert_true(preg_match('/const CSRF_TOKEN = "([^"]+)"/', $index['body'], $match) === 1, 'Workbench not ready');
+        $restored = endpoint_form_request($api, $base + ['op'=>'get'], $cookies, $match[1]);
+        assert_same('继续编辑', endpoint_json($restored)['draft']['fields']['form_remarks']);
+
+        $prepare = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies));
+        $form['_csrf_token'] = $prepare['csrf'];
+        $form['user_id'] = 10;
+        assert_same(409, endpoint_form_request($url, $form, $cookies)['status']);
+    });
+});
+
+test('drafts survive a new login, respect current access and expire without touching inventory', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $request = function ($session, $op, $draft = null, $slot = 'a') use ($baseUrl): array {
+            $cookies = $session['cookies'];
+            $data = ['action'=>'inventory_draft', 'op'=>$op, 'slot'=>str_repeat($slot, 32), 'draft'=>json_encode($draft)];
+            return endpoint_json(endpoint_form_request($baseUrl.'/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $id = (int) $pdo->query("SELECT id FROM inventory_items WHERE service_no='OWNER-A-ITEM'")->fetchColumn();
+        $draft = ['mode'=>'edit','tab'=>'US','versions'=>[$id=>1], 'fields'=>['form_remarks'=>'一半', 'form_unit_cost'=>'17', 'form_status'=>'US']];
+        assert_same('success', $request($session, 'put', $draft)['status']);
+        assert_same(null, $request($session, 'get', null, 'b')['draft']);
+        $session = endpoint_login($baseUrl, 'endpoint-worker-a', 'EndpointOwner12!');
+        assert_same(null, $request($session, 'get')['draft']);
+        assert_same('error', $request($session, 'put', $draft)['status']);
+        $cookies = $session['cookies'];
+        $staffRetry = ['action'=>'inventory_draft', 'op'=>'resume', 'slot'=>str_repeat('a',32),
+            'draft_owner'=>'10-11', 'draft'=>json_encode($draft)];
+        assert_same(403, endpoint_form_request($baseUrl.'/api_inventory.php', $staffRetry, $cookies, $session['csrf'])['status']);
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $restored = $request($session, 'get')['draft'];
+        assert_same('一半', $restored['fields']['form_remarks']);
+        assert_same('17', $restored['fields']['form_unit_cost']);
+        $pdo->exec('UPDATE users SET lock_tab_us=1 WHERE id=10');
+        $locked = $request($session, 'get');
+        assert_same(true, $locked['needs_unlock']);
+        assert_true(!isset($locked['draft']['fields']), 'Protected draft must wait for re-verification');
+        $resume = ['action'=>'inventory_draft', 'op'=>'resume', 'slot'=>str_repeat('a',32), 'draft'=>json_encode($draft)];
+        $cookies = $session['cookies'];
+        $recover = function ($owner) use ($baseUrl, $resume, $session, &$cookies) {
+            return endpoint_form_request($baseUrl.'/api_inventory.php', $resume + ['draft_owner'=>$owner], $cookies, $session['csrf']);
+        };
+        assert_same(409, $recover('10-11')['status']);
+        assert_same(200, $recover('10-10')['status']);
+        assert_same(true, $request($session, 'get')['needs_unlock']);
+        $pdo->exec('UPDATE users SET lock_tab_us=0, perm_tab_us=0 WHERE id=10');
+        assert_same('error', $request($session, 'get')['status']);
+        $pdo->exec('UPDATE users SET perm_tab_us=1 WHERE id=10');
+        assert_same(1, (int) $pdo->query("SELECT row_version FROM inventory_items WHERE id=$id")->fetchColumn());
+        $pdo->exec("UPDATE app_settings SET updated_at=NOW()-INTERVAL 25 HOUR WHERE setting_key LIKE 'draft:%'");
+        assert_same(null, $request($session, 'get')['draft']);
+        assert_same('success', $request($session, 'put', $draft)['status']);
+        assert_same('success', $request($session, 'clear')['status']);
+        assert_same(null, $request($session, 'get')['draft']);
+    });
+});
+
+test('batch amount overrides require an explicit number and allow zero', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl, int $foreignId, int $foreignPartId): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+
+        $row = $pdo->query("SELECT id, row_version FROM inventory_items WHERE service_no = 'OWNER-A-ITEM'")->fetch();
+        $id = (int) $row['id'];
+        $base = ['action' => 'batch_edit', 'ids' => (string) $id, 'versions' => json_encode([$id => $row['row_version']])];
+        $submit = function (array $changes) use ($baseUrl, $base, $session, &$cookies): string {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $base + $changes, $cookies, $session['csrf']))['status'];
+        };
+        foreach (['update_cost' => 'unit_cost', 'update_freight' => 'unit_freight', 'update_collected_amount' => 'unit_collected'] as $check => $field) {
+            assert_same('error', $submit([$check => 1, $field => '']));
+            assert_same('error', $submit([$check => 1]));
+        }
+        $amounts = fn () => $pdo->query("SELECT cost_rmb, freight, collected_amount FROM inventory_items WHERE id = $id")->fetch(PDO::FETCH_NUM);
+        assert_same(['10.00', '1.00', '100.00'], $amounts());
+        assert_same('success', $submit(['update_freight' => 1, 'unit_freight' => '0']));
+        assert_same(['10.00', '0.00', '100.00'], $amounts());
+    });
+});
+
+test('inventory searches match literal part numbers and percent signs', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl, int $foreignId, int $foreignPartId): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+
+        $pdo->exec("UPDATE inventory_items SET remarks = '型号!A_1 50%' WHERE service_no = 'OWNER-A-ITEM'");
+        foreach (['OWNER_A' => 0, 'A_1' => 1, '!A_1' => 1, '50%' => 1, 'A%' => 0, '型号!' => 1] as $term => $count) {
+            $url = $baseUrl . '/api_inventory.php?action=list&status=US&keyword=' . rawurlencode($term);
+            $result = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies));
+            assert_same('success', $result['status']);
+            assert_same($count, count($result['data']));
+        }
+    });
+});
+
 test('http inventory and employee mutations cannot cross tenant boundaries', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl, int $foreignId, int $foreignPartId): void {
         $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
@@ -324,74 +448,77 @@ test('http inventory and employee mutations cannot cross tenant boundaries', fun
     });
 });
 
-test('http restricted employees cannot overwrite masked financial values', function (): void {
+test('staff can record receipts and freight but cannot read or overwrite protected cost', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec('UPDATE users SET lock_tab_us=1, lock_tab_parts=1, lock_tab_parts_sold=1 WHERE id=10');
         $session = endpoint_login($baseUrl, 'endpoint-worker-a', 'EndpointOwner12!');
         $cookies = $session['cookies'];
         $csrf = $session['csrf'];
-        $itemId = (int) $pdo->query("SELECT id FROM inventory_items WHERE user_id = 10 AND service_no = 'OWNER-A-ITEM'")->fetchColumn();
-        $partId = (int) $pdo->query("SELECT id FROM inventory_items WHERE user_id = 10 AND service_no = 'OWNER-A-PART'")->fetchColumn();
+        $post = function (array $data) use ($baseUrl, &$cookies, $csrf): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $csrf));
+        };
+        $list = endpoint_json(endpoint_http_request($baseUrl . '/api_inventory.php?action=list&status=US', 'GET', null, [], $cookies));
+        $record = $list['data'][0];
+        assert_same('***', $record['cost_rmb']);
+        assert_same('***', $record['profit']);
+        assert_same('1.00', $record['freight']);
+        assert_same('100.00', $record['collected_amount']);
+        assert_same('***', $list['summary']['tc']);
+        assert_same(1, (int)$list['summary']['tf']);
+        $id = (int)$record['id'];
+        $amounts = fn () => $pdo->query("SELECT cost_rmb,freight,collected_amount FROM inventory_items WHERE id=$id")->fetch(PDO::FETCH_NUM);
+        $save = ['action'=>'save','id'=>$id,'row_version'=>1,'service_no'=>$record['service_no'],'quantity'=>1,
+            'status'=>'US','cost_rmb'=>99,'freight'=>2.25,'collected_amount'=>108.32];
+        assert_same('success', $post($save)['status']);
+        assert_same(['10.00','2.25','108.32'], $amounts());
 
-        $list = endpoint_json(endpoint_http_request($baseUrl . '/api_inventory.php?action=list&status=US&page=1&limit=200', 'GET', null, [], $cookies));
-        assert_same('***', $list['data'][0]['cost_rmb']);
-        assert_same('***', $list['data'][0]['freight']);
-        assert_same('***', $list['data'][0]['collected_amount']);
+        $batch = ['action'=>'batch_edit','ids'=>(string)$id,'versions'=>json_encode([$id=>2]),
+            'update_collected_amount'=>1,'unit_collected'=>102.36,'update_freight'=>1,'unit_freight'=>1.05];
+        assert_same('error', $post($batch+['update_cost'=>1,'unit_cost'=>2])['status']);
+        assert_same(['10.00','2.25','108.32'], $amounts());
+        assert_same('success', $post($batch)['status']);
+        assert_same(['10.00','1.05','102.36'], $amounts());
 
-        $save = endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', [
-            'action' => 'save',
-            'id' => $itemId,
-            'row_version' => $list['data'][0]['row_version'],
-            'service_no' => 'OWNER-A-ITEM',
-            'quantity' => 1,
-            'status' => 'US',
-            'cost_rmb' => 0,
-            'freight' => 0,
-            'collected_amount' => 0,
-        ], $cookies, $csrf));
-        assert_same('success', $save['status']);
-        $itemVersion = (int) $pdo->query("SELECT row_version FROM inventory_items WHERE id = {$itemId}")->fetchColumn();
+        $rows = [['记录ID'=>$id,'记录版本'=>3,'编号'=>$record['service_no'],'状态'=>'美国仓','成本'=>0,'运费'=>4.21,'收款金额'=>221.03]];
+        $result = endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=import','POST',json_encode($rows),
+            ['Content-Type: application/json','X-CSRF-Token: '.$csrf],$cookies));
+        assert_same('success', $result['status']);
+        assert_same(['10.00','4.21','221.03'], $amounts());
 
-        $batch = endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', [
-            'action' => 'batch_edit',
-            'ids' => (string) $itemId,
-            'versions' => json_encode([$itemId => $itemVersion]),
-            'update_collected_amount' => '1',
-            'unit_collected' => 1,
-        ], $cookies, $csrf));
-        assert_same('error', $batch['status']);
+        assert_same('success', $post(['action'=>'save','service_no'=>'NEW-DEVICE','status'=>'US','quantity'=>1,
+            'cost_rmb'=>999,'freight'=>9.5,'collected_amount'=>37.03])['status']);
+        assert_same(['0.00','9.50','37.03'], $pdo->query("SELECT cost_rmb,freight,collected_amount FROM inventory_items WHERE service_no='NEW-DEVICE'")->fetch(PDO::FETCH_NUM));
+        $partId = (int)$pdo->query("SELECT id FROM inventory_items WHERE user_id=10 AND status='PARTS'")->fetchColumn();
+        assert_same('success', $post(['action'=>'dispatch_part','id'=>$partId,'row_version'=>1,'dispatch_qty'=>1,
+            'receiver'=>'buyer','unit_collected'=>139.99])['status']);
+        $sold = endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=list&status=PARTS_SOLD','GET',null,[],$cookies));
+        assert_same('***', $sold['data'][0]['cost_rmb']);
+        assert_same('***', $sold['data'][0]['profit']);
+        assert_same('10.00', $sold['data'][0]['freight']);
+        assert_same('139.99', $sold['data'][0]['collected_amount']);
+        assert_same(['300.00','30.00'], $pdo->query("SELECT SUM(cost_rmb),SUM(freight) FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-PART'")->fetch(PDO::FETCH_NUM));
+    });
+});
 
-        $importRows = json_encode([[
-            '服务编号' => 'OWNER-A-ITEM',
-            '数量' => 1,
-            '状态' => '美国',
-            '成本' => 1,
-            '运费' => 1,
-            '收款金额' => 1,
-        ]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        $import = endpoint_json(endpoint_http_request(
-            $baseUrl . '/api_inventory.php?action=import',
-            'POST',
-            $importRows,
-            ['Content-Type: application/json', 'X-CSRF-Token: ' . $csrf],
-            $cookies
-        ));
-        assert_same('success', $import['status']);
-
-        $dispatch = endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', [
-            'action' => 'dispatch_part',
-            'id' => $partId,
-            'row_version' => (int) $pdo->query("SELECT row_version FROM inventory_items WHERE id = {$partId}")->fetchColumn(),
-            'dispatch_qty' => 1,
-            'receiver' => 'customer',
-            'unit_collected' => 1,
-        ], $cookies, $csrf));
-        assert_same('error', $dispatch['status']);
-
-        $row = $pdo->query("SELECT quantity, cost_rmb, freight, collected_amount FROM inventory_items WHERE id = {$itemId}")->fetch();
-        assert_same(1, (int) $row['quantity']);
-        assert_same('10.00', $row['cost_rmb']);
-        assert_same('1.00', $row['freight']);
-        assert_same('100.00', $row['collected_amount']);
-        assert_same(3, (int) $pdo->query("SELECT quantity FROM inventory_items WHERE id = {$partId}")->fetchColumn());
+test('staff login accepts six digits, keeps a blank edit and allows a personal password change', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $owner = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $staff = ['action'=>'save_sub_account', 'sub_user'=>'test-employee', 'p_cn'=>'1'];
+        $save = function (array $fields) use (&$owner, $baseUrl, $staff): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php',
+                $staff + $fields, $owner['cookies'], $owner['csrf']));
+        };
+        $six = (string)random_int(100000,999999);
+        assert_same('error', $save(['sub_pass'=>substr($six, 0, 5)])['status']);
+        assert_same('success', $save(['sub_pass'=>$six])['status']);
+        $id = $pdo->query("SELECT id FROM users WHERE username='test-employee'")->fetchColumn();
+        assert_same('success', $save(['sub_id'=>$id, 'sub_pass'=>''])['status']);
+        $employee = endpoint_login($baseUrl, $staff['sub_user'], $six);
+        $replacement = bin2hex(random_bytes(3));
+        $change = endpoint_json(endpoint_form_request($baseUrl.'/api_inventory.php', [
+            'action'=>'change_my_password', 'old_pwd'=>$six, 'new_pwd'=>$replacement,
+        ], $employee['cookies'], $employee['csrf']));
+        assert_same('success', $change['status']);
+        endpoint_login($baseUrl, $staff['sub_user'], $replacement);
     });
 });

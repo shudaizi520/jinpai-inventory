@@ -42,9 +42,15 @@ test('csrf validation accepts the matching header token', function (): void {
     assert_true(true);
 });
 
-test('password policy requires at least twelve characters', function (): void {
+test('login passwords start at six characters without mandatory character groups', function (): void {
     assert_true(function_exists('validate_password'), 'validate_password() is missing');
-    assert_false(validate_password('Short1!')['valid']);
+    assert_false(validate_password('A1!b2')['valid']);
+    assert_false(validate_password('中文密码五')['valid']);
+    assert_false(validate_password('      ')['valid']);
+    assert_true(validate_password('中文密码六个')['valid']);
+    assert_true(validate_password('654321')['valid']);
+    assert_true(validate_password(str_repeat('x', 12))['valid']);
+    assert_false(validate_password(str_repeat('x', 129))['valid']);
     assert_true(validate_password('LongEnough12!')['valid']);
 });
 

@@ -28,6 +28,8 @@ if ($timeout_minutes > 0) {
 }
 // ==========================================
 clear_financial_unlock((int) $_SESSION['user_id']);
+$freshLogin = !empty($_SESSION['fresh_login']);
+unset($_SESSION['fresh_login']);
 
 $perm_finance = $currentUser['perm_finance'] ?? 1;
 $perm_edit = $currentUser['perm_edit'] ?? 1;
@@ -86,39 +88,133 @@ if ($is_initial_admin) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>金牌卖家 Workstation</title>
-    <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg">
+    <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
     <script src="assets/tailwindcss.js"></script>
     <script src="assets/xlsx.full.min.js"></script>
     <style>
         html, body { -webkit-user-select: auto !important; -moz-user-select: auto !important; -ms-user-select: auto !important; user-select: auto !important; }
         table, th, td, tr, tbody, thead, span, p, div { -webkit-user-select: text !important; -moz-user-select: text !important; -ms-user-select: text !important; user-select: text !important; cursor: text; }
         button, a, input[type="checkbox"], label, .tab-btn, .cursor-pointer, [onclick], button *, a *, label *, .tab-btn *, .cursor-pointer *, [onclick] * { -webkit-user-select: none !important; -moz-user-select: none !important; -ms-user-select: none !important; user-select: none !important; cursor: pointer !important; }
-        body { background-color: #F4F7F9; overflow: hidden; height: 100vh; display: flex; flex-direction: column; font-family: system-ui, -apple-system, sans-serif; }
-        .tab-btn {
-            padding: 8px 20px;
-            color: #64748b;
-            font-weight: 600;
-            font-size: 14px;
-            border-radius: 12px;
-            transition: all 0.15s ease; /* 动画改成了极短时间的无感淡入淡出 */
-            border: 1px solid transparent;
-            background: transparent;
-            outline: none;
+        :root { --ws-red:#b51624; --ws-line:#e2e8f0; --ws-edge:clamp(16px,2vw,32px); }
+        body { background:#f1f5f9; overflow:hidden; height:100vh; height:100dvh; display:flex; flex-direction:column; font-family:Geist,system-ui,sans-serif; }
+        .ws-head, .ws-main { color:#1e293b; font-size:14px; line-height:20px; font-variant-numeric:tabular-nums; }
+        .ws-head, .ws-head h1, .ws-account, .ws-user, .ws-head nav, .ws-head nav button, .ws-bar, .ws-tabs, .ws-tools, .ws-search, .ws-files, .ws-add, .ws-footer, #wsTotals { display:flex; align-items:center; gap:12px; }
+        .ws-head { flex:none; gap:32px; padding:0 var(--ws-edge); background:white; border-bottom:1px solid var(--ws-line); position:relative; z-index:20; }
+        .ws-icon { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+        .ws-head h1 { font-size:20px; line-height:28px; font-weight:700; white-space:nowrap; }
+        .ws-head h1::after { content:""; height:24px; border-right:1px solid var(--ws-line); margin-left:20px; }
+        .ws-head nav { gap:32px; }
+        .ws-head nav button { position:relative; gap:8px; height:68px; padding:0 4px; font-size:16px; line-height:24px; font-weight:500; color:#475569; white-space:nowrap; }
+        .ws-head nav .ws-icon { width:20px; height:20px; }
+        .ws-head nav button:hover, .ws-head nav [aria-pressed=true] { color:var(--ws-red); }
+        .ws-head nav [aria-pressed=true] { font-weight:600; }
+        .ws-head nav [aria-pressed=true]::after { position:absolute; content:""; inset:auto 0 0; height:3px; background:var(--ws-red); border-radius:4px 4px 0 0; }
+        .ws-account { margin-left:auto; gap:24px; }
+        .ws-user { gap:8px; padding:4px; border-radius:8px; }
+        .ws-user span { max-width:12vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .ws-user:hover, .ws-files:hover { background:#f8fafc; }
+        .ws-main { display:flex; flex:1; min-height:0; padding:24px var(--ws-edge) 16px; }
+        .ws-panel { display:flex; flex-direction:column; min-width:0; width:100%; background:white; border:1px solid var(--ws-line); border-radius:16px; overflow:hidden; }
+        .ws-bar { flex:none; padding:16px; justify-content:space-between; gap:16px; }
+        .ws-bar button, .ws-menu button { white-space:nowrap; font-weight:500; }
+        .ws-tabs { background:#f1f5f9; padding:4px; border-radius:10px; gap:4px; }
+        .ws-tabs:not(:has(button:not([hidden]))) { visibility:hidden; }
+        .ws-tabs button { padding:8px 16px; border-radius:6px; color:#475569; }
+        .ws-tabs button:hover { color:var(--ws-red); }
+        .ws-tabs .active { background:white; color:var(--ws-red); font-weight:600; box-shadow:0 1px 4px #1e293b1c; }
+        .ws-search, .ws-files, .ws-add { border:1px solid var(--ws-line); height:40px; border-radius:8px; gap:8px; padding:0 12px; justify-content:center; color:#475569; }
+        .ws-search { width:clamp(16rem,22vw,24rem); color:#64748b; }
+        .ws-search:focus-within { border-color:var(--ws-red); box-shadow:0 0 0 3px #b5162412; }
+        .ws-search input { width:100%; min-width:0; outline:none; color:#1e293b; }
+        .ws-search input::placeholder { color:#64748b; }
+        .ws-search kbd { border:1px solid var(--ws-line); font:12px/16px system-ui; padding:0 4px; border-radius:4px; }
+        .ws-search:focus-within kbd, .ws-search:has(input:not(:placeholder-shown)) kbd { display:none; }
+        .ws-files .ws-icon:last-child { width:16px; height:16px; }
+        .ws-tools .ws-add { padding:0 16px; background:var(--ws-red); border-color:transparent; color:white; font-weight:600; }
+        .ws-add:hover { background:#8b0000; }
+        .ws-menu { position:fixed; z-index:30; background:white; border-radius:12px; border:1px solid var(--ws-line); box-shadow:0 8px 24px #1e293b1a; padding:4px; min-width:10rem; }
+        .ws-menu button { display:flex; align-items:center; gap:12px; width:100%; padding:12px; border-radius:8px; background:white; color:#475569; font:500 14px/20px system-ui; white-space:nowrap; }
+        .ws-menu button:hover, .ws-row button:hover, .ws-menu .ws-delete { color:var(--ws-red); background:#f8fafc; }
+        .ws-row { display:flex; justify-content:center; align-items:center; gap:4px; }
+        .ws-row > button { padding:8px; border-radius:6px; color:#475569; }
+        .ws-scroll th { background:#f8fafc; font-weight:500; color:#475569; border-block:1px solid var(--ws-line); padding:12px; }
+        .ws-scroll td:not([colspan]) { height:56px; padding:8px 12px; }
+        .ws-scroll tbody tr:hover,.ws-scroll tbody tr:has(:checked) { background:#f8fafc; }
+        .ws-scroll .ws-details { display:none; }
+        .ws-empty { display:flex; align-items:center; flex-direction:column; gap:8px; padding:clamp(32px,14vh,160px) 16px; color:#64748b; font-weight:400; }
+        .ws-empty svg { width:160px; fill:none; stroke-linejoin:round; stroke-linecap:round; }
+        .ws-empty h2 { color:#1e293b; font:600 18px/28px system-ui; margin-top:16px; }
+        .ws-empty button { color:var(--ws-red); padding:8px 12px; font-weight:500; }
+        .ws-footer { justify-content:space-between; flex-wrap:wrap; color:#64748b; border-top:1px solid var(--ws-line); padding:16px 24px; }
+        .ws-footer b { color:#1e293b; font-weight:600; }
+        #wsTotals { flex-wrap:wrap; gap:16px; }
+        #wsTotals button { color:var(--ws-red); }
+        #statsSummaryPanel { max-height:30dvh; }
+        .ws-main [hidden] { display:none !important; }
+        .ws-head button:focus-visible,.ws-main button:focus-visible { outline:2px solid var(--ws-red); outline-offset:2px; }
+        @media(max-width:82rem) {
+            .ws-tabs button { padding-inline:12px; }
+            .ws-tools { gap:8px; }
+            .ws-search { width:15rem; }
+            .ws-search kbd { display:none; }
+            .ws-scroll th, .ws-scroll td:not([colspan]) { padding-inline:8px; }
+            .ws-head nav { gap:16px; }
         }
-        .tab-btn:hover:not(.active) {
-            color: #1e293b;
-            background-color: #ffffff;
-            border-color: rgba(0,0,0,0.05);
-            box-shadow: 0 2px 6px rgba(0,0,0,0.04); /* 阴影调得更贴地，不那么飘了 */
-            z-index: 10;
+        @media(max-width:62rem) {
+            .ws-bar { flex-wrap:wrap; }
+            .ws-tools { width:100%; }
+            .ws-search { flex:1; }
+            .ws-head { gap:16px; }
+            .ws-head h1::after { margin-left:4px; }
         }
-        .tab-btn.active {
-            color: #8B0000;
-            font-weight: 800;
-            background-color: #ffffff;
-            border-color: #8B0000; /* 依然保留绝对清晰的品牌红边框 */
-            box-shadow: 0 2px 8px rgba(139, 0, 0, 0.12); /* 依然保留微红的高级光晕，但更贴地 */
-            z-index: 10;
+        @media(max-width:44rem) {
+            .ws-head { display:grid; grid-template-columns:1fr auto; gap:0; padding-top:12px; }
+            .ws-head h1::after { display:none; }
+            .ws-head h1 { font-size:18px; gap:8px; }
+            .ws-head h1 img { width:32px; height:32px; }
+            .ws-head nav { grid-row:2; grid-column:1/-1; justify-content:space-between; gap:0; }
+            .ws-head nav button { height:52px; font-size:14px; gap:4px; }
+            .ws-head nav .ws-icon { width:18px; }
+            .ws-main { padding:12px 8px; }
+            .ws-bar { padding:12px; gap:12px; }
+            .ws-tabs { width:100%; }
+            .ws-tabs button { flex:1; padding-inline:4px; }
+            .ws-tools { flex-wrap:wrap; }
+            .ws-tools > * { flex:1; }
+            .ws-tools .ws-search { flex-basis:100%; }
+            .ws-files { width:100%; }
+            .ws-footer { padding:12px; gap:4px; }
+            #wsTotals { gap:4px 12px; font-size:12px; }
+            .ws-scroll table, .ws-scroll tbody, .ws-scroll thead, .ws-scroll thead tr { display:block; }
+            .ws-scroll th:not(:has(input)) { display:none; }
+            .ws-scroll th:has(input) { display:flex; align-items:center; gap:12px; width:100%; }
+            .ws-scroll th:has(input)::after { content:"全选"; }
+            #tableBody tr:not(:has([colspan])) { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:4px 12px; padding:12px; }
+            #tableBody td { display:none; }
+            #tableBody td[colspan] { display:block; }
+            #tableBody td:not([colspan]) { padding:0; height:auto; width:auto; min-width:0; white-space:normal; overflow-wrap:anywhere; max-width:none; }
+            #tableBody td:has(input) { display:flex; grid-area:1/1; }
+            #tableBody .ws-code { display:block; grid-area:1/2; }
+            #tableBody .ws-date { display:block; grid-area:2/2; text-align:left; font-size:12px; }
+            #tableBody .ws-value { display:grid; grid-area:1/3; }
+            #tableBody .ws-value::before { content:attr(data-label); font-size:12px; font-weight:400; color:#64748b; }
+            #tableBody .ws-operation { display:block; grid-area:2/3; }
+            #tableBody .ws-row { justify-content:flex-end; }
+            #tableBody .ws-row > button { padding:4px; }
+            #tableBody .ws-index { display:block; grid-area:2/1; }
+            .ws-index span { display:none; }
+            .ws-index .ws-details { display:block; color:#475569; padding:4px 0; }
+            .ws-details[aria-expanded=true] svg { transform:rotate(180deg); }
+            #tableBody tr:has([aria-expanded=true].ws-details) td[data-label]:not(.ws-value) { display:flex; grid-column:2/-1; gap:8px; justify-content:space-between; text-align:right; }
+            #tableBody td[data-label]:not(.ws-value)::before { content:attr(data-label); white-space:nowrap; color:#64748b; }
+            .ws-empty { padding:24px 8px; }
+            .ws-empty svg { width:96px; }
+            #paginationPanel { flex-wrap:wrap; gap:8px; }
+        }
+        @media(max-height:42rem) {
+            body { overflow:auto; }
+            .ws-main { flex:none; min-height:34rem; }
+            .ws-scroll { max-height:70dvh; }
         }
         .modal-enter { opacity: 0; transform: scale(0.97); }
         .modal-enter-active { opacity: 1; transform: scale(1); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
@@ -132,10 +228,22 @@ if ($is_initial_admin) {
         ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
+            .draft-status { grid-column:1/-1; font-size:13px; line-height:1.5; margin:0 0 8px }
+        #draftConflict { margin:auto; width:min(440px,92vw); padding:24px; border:0; border-radius:14px; color:#24334a; font-size:14px }
+        #draftConflict::backdrop { background:#0f172a66 }
+        #draftConflict h3 { font-size:17px; font-weight:600; margin-bottom:10px }
+        #draftConflict pre { margin:16px 0; padding:12px; background:#f6f8fc; white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit }
+        #draftConflict form { display:flex; gap:20px; justify-content:flex-end }
     </style>
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
 </head>
-<body class="text-slate-800 antialiased selection:bg-[#8B0000] selection:text-white">
+<body data-draft-owner="<?= (int) $owner_id ?>-<?= (int) $currentUser['id'] ?>" class="text-slate-800 antialiased selection:bg-[#8B0000] selection:text-white">
     <script>
+        <?php if ($freshLogin): ?>
+        sessionStorage.removeItem('sys_tab_locked');
+        localStorage.removeItem('sys_global_locked');
+        localStorage.removeItem('sys_shared_active_time');
+        <?php endif; ?>
         const CSRF_TOKEN = <?php echo json_encode(csrf_token(), JSON_UNESCAPED_SLASHES); ?>;
         async function apiFetch(input, init = {}) {
             const options = {...init};
@@ -151,7 +259,7 @@ if ($is_initial_admin) {
         function relockFinance() {
             const body = new FormData();
             body.append('action', 'relock');
-            return apiFetch('api_inventory.php', {method: 'POST', body});
+            return apiFetch('api_inventory.php', {method:'POST', body, signal:globalThis.AbortSignal?.timeout?.(12000)});
         }
 
         const phpTag = '<' + '?php';
@@ -223,53 +331,76 @@ if ($is_initial_admin) {
         });
 
         // === 🎨 渲染锁屏画面 ===
+        const unlockAccount = <?= json_encode(['id'=>(int) $currentUser['id'], 'username'=>$currentUser['username']], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_APOS) ?>;
+        let lockRequest = null;
         function renderTabLockScreen() {
+            window.inventoryDrafts?.flush();
             document.body.innerHTML = `
-                <div style="display:flex; height:100vh; width:100vw; background:#f8fafc; align-items:center; justify-content:center; flex-direction:column; font-family:sans-serif;">
+                <div class="ws-locked" style="display:flex; height:100vh; width:100vw; background:#f8fafc; align-items:center; justify-content:center; flex-direction:column; font-family:sans-serif;">
                     <svg style="width:64px; height:64px; color:#cbd5e1; margin-bottom:16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
-                    <h2 style="color:#334155; margin-bottom:10px; font-size:20px;">此标签页已安全锁定</h2>
-                    <p style="color:#94a3b8; font-size:14px; margin-bottom:24px;">长时间未操作已自动隐藏，请验证登录密码以恢复工作状态。</p>
-                    <input type="password" id="unlock_pwd" onkeypress="if(event.keyCode===13) unlockTab()" placeholder="请输入当前系统登录密码解锁" style="padding:12px 16px; border:1px solid #cbd5e1; border-radius:8px; width:280px; outline:none; text-align:center; margin-bottom:16px; font-size:14px;">
-                    <button onclick="unlockTab()" style="background:#8B0000; color:white; border:none; padding:12px 24px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:14px; width:280px; box-shadow:0 4px 6px -1px rgba(139,0,0,0.2);">验证密码并解锁</button>
+                    <h2 style="color:#334155;margin-bottom:10px;font-size:20px">工作台已锁定</h2>
+                    <p id="unlock_note" role="status" style="font-size:14px;margin-bottom:20px">请输入当前账号的登录密码继续。</p>
+                    <form id="unlock_form" onsubmit="event.preventDefault(); unlockTab()" style="width:280px;max-width:100%">
+                        <input type="password" id="unlock_pwd" autocomplete="current-password" aria-label="登录密码" aria-describedby="unlock_note" required placeholder="登录密码" style="width:100%;margin-bottom:12px">
+                        <button type="submit" id="unlock_submit" style="width:100%;color:white;padding:10px;border-radius:8px;font-size:14px;font-weight:600">验证密码并解锁</button>
+                    </form>
+                    <a id="unlock_login" href="login.php" style="padding:12px;color:#475569;font-size:14px;text-decoration:underline;text-underline-offset:4px">切换账号</a>
                 </div>
             `;
-            setTimeout(() => { document.getElementById('unlock_pwd').focus(); }, 100);
+            document.getElementById('unlock_pwd').focus();
         }
 
-        // === 🔑 解锁请求函数 ===
-        window.unlockTab = async function() {
-            const pwd = document.getElementById('unlock_pwd').value;
-            if(!pwd) return alert('密码不能为空！');
-            const fd = new FormData();
-            fd.append('action', 'verify_login');
-            fd.append('pwd', pwd);
-            try {
-                const r = await apiFetch('api_inventory.php', {method: 'POST', body: fd});
-                const j = await r.json();
+        async function lockIdleTab() {
+            renderTabLockScreen();
+            // Finish relocking before preparing a new login, even if the old login already expired.
+            lockRequest = relockFinance().catch(() => null);
+            await lockRequest;
+        }
 
-                if(j.status === 'success') {
-                    sessionStorage.removeItem('sys_tab_locked');
-                    localStorage.removeItem('sys_global_locked');
-                    window.location.reload();
-                } else if (j.message === '登录状态失效' || j.message === 'FORCE_LOGOUT') {
-                    sessionStorage.removeItem('sys_tab_locked');
-                    localStorage.removeItem('sys_global_locked');
-                    if (j.message === 'FORCE_LOGOUT') {
-                        alert('🚨 警告：连续 5 次输入错误，系统已强制保护并注销！');
-                    } else {
-                        alert('主账号安全会话已过期，请重新登录系统！');
-                    }
-                    window.location.href = 'login.php';
+        async function readyToResume() {
+            if (await window.inventoryDrafts?.syncAfterUnlock() !== false) return true;
+            document.getElementById('unlock_note').textContent = '最新修改尚未暂存，请保留此标签页，确认网络和账号后重试。';
+            return false;
+        }
+
+        window.unlockTab = async function() {
+            const field = document.getElementById('unlock_pwd');
+            const button = document.getElementById('unlock_submit');
+            const note = document.getElementById('unlock_note');
+            if (button.disabled || !field.value) return;
+            field.disabled = button.disabled = true;
+            button.textContent = '验证中…';
+            const body = new FormData();
+            body.set('username', unlockAccount.username);
+            body.set('user_id', unlockAccount.id);
+            body.set('password', field.value);
+            field.value = '';
+            try {
+                await lockRequest;
+                // The original page's form may have expired. Authenticate once with the login form.
+                const url = 'login.php?unlock=1';
+                const prepare = await fetch(url, {cache:'no-store', redirect:'error', signal:globalThis.AbortSignal?.timeout?.(12000)});
+                const form = await prepare.json();
+                if (!prepare.ok || !form.csrf) throw new Error('Login form unavailable');
+                body.set('_csrf_token', form.csrf);
+                const response = await fetch(url, {method:'POST', body, redirect:'error', signal:globalThis.AbortSignal?.timeout?.(12000)});
+                const result = await response.json();
+                if (response.ok && result.status === 'success') {
+                    // Only the freshly authenticated workbench clears the shared lock.
+                    if (await readyToResume()) return window.location.replace('index.php');
                 } else {
-                    alert(j.message || '密码错误！');
-                    document.getElementById('unlock_pwd').value = '';
-                    document.getElementById('unlock_pwd').focus();
+                    note.textContent = result.message || '解锁失败，请重试。';
                 }
-            } catch(e) { alert('网络验证失败'); }
+            } catch {
+                note.textContent = '暂时无法验证，请检查网络后重试。';
+            }
+            field.disabled = button.disabled = false;
+            button.textContent = '验证密码并解锁';
+            field.focus();
         };
 
         // === 🚨 2. 跨标签页状态同步（双向联动） ===
-        window.addEventListener('storage', (e) => {
+        window.addEventListener('storage', async (e) => {
             if (e.key === 'sys_global_locked') {
                 if (e.newValue === '1') {
                     sessionStorage.setItem('sys_tab_locked', '1');
@@ -277,6 +408,7 @@ if ($is_initial_admin) {
                 } else if (e.newValue === null) {
                     // 如果别的页面解开了密码，当前页面也自动解开并刷新
                     if (sessionStorage.getItem('sys_tab_locked') === '1') {
+                        if (!await readyToResume() || localStorage.getItem('sys_global_locked') === '1') return;
                         sessionStorage.removeItem('sys_tab_locked');
                         window.location.reload();
                     }
@@ -286,6 +418,7 @@ if ($is_initial_admin) {
 
         // === 🛡️ 3. 初始加载防御 ===
         if (sessionStorage.getItem('sys_tab_locked') === '1' || localStorage.getItem('sys_global_locked') === '1') {
+            sessionStorage.setItem('sys_tab_locked', '1');
             document.documentElement.style.visibility = 'hidden';
             window.addEventListener('DOMContentLoaded', () => {
                 document.documentElement.style.visibility = 'visible';
@@ -310,8 +443,7 @@ if ($is_initial_admin) {
                             sessionStorage.setItem('sys_tab_locked', '1');
                             localStorage.setItem('sys_global_locked', '1'); // 触发全网锁定
                             isLocked = true;
-                            relockFinance().catch(()=>'');
-                            renderTabLockScreen();
+                            lockIdleTab();
                         }
                     }
                 }
@@ -325,109 +457,129 @@ if ($is_initial_admin) {
         // ----------------------------------------------------
     </script>
 
-    <header class="bg-[#8B0000] text-white flex-none flex justify-between items-center px-4 py-2 shadow-md z-20">
-        <div class="flex items-center gap-3">
-            <img src="assets/inventory-logo.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-md">
-            <h1 class="text-[15px] font-bold tracking-widest uppercase">金牌卖家 Workstation</h1>
-        </div>
-        <div class="flex items-center gap-4 text-sm font-medium">
-            <div id="widget_datetime" class="hidden md:block text-[14px] font-medium tracking-wide opacity-95">--月--日 周- --:--</div>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="absolute" aria-hidden="true">
+        <path id="ws-lock" d="M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm1 0V7a5 5 0 0 1 10 0v3m-5 4v3"/>
+        <path id="ws-unlock" d="M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm1 0V7a5 5 0 0 1 10 0m-5 7v3"/>
+        <path id="ws-shield" d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6"/>
+        <path id="ws-warehouse" d="M2 9l10-6 10 6M4 8v13h16V8M8 21V11h8v10M8 15h8"/>
+        <path id="ws-users" d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM16 3a4 4 0 0 1 0 8m1 3a5 5 0 0 1 5 5v2"/>
+        <path id="ws-audit" d="M8 5H4v16h16V5h-4M8 3h8v4H8zM8 12h8m-8 4h6"/>
+        <path id="ws-register" d="M15 21a6 6 0 0 0-6-6H8a6 6 0 0 0-6 6M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM19 6v6m-3-3h6"/>
+        <path id="ws-setting" d="M4 6h6m5 0h5M4 18h3m5 0h8M10 4h5v4h-5zM7 16h5v4H7z"/>
+        <path id="ws-logout" d="M10 3H4v18h6M9 12h12m-5-5 5 5-5 5"/>
+        <path id="ws-move" d="M4 12h16m-6-6 6 6-6 6"/>
+        <path id="ws-back" d="M4 9h11a6 6 0 0 1 0 12h-3M9 4 4 9l5 5"/>
+        <path id="ws-trash" d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
+        <path id="ws-plus" d="M12 4v16M4 12h16"/>
+        <path id="ws-close" d="M6 6l12 12M18 6 6 18"/>
+        <path id="ws-check" d="M4 12l5 5L20 6"/>
+        <path id="ws-money" d="M8 4l4 6 4-6M6 10h12m-12 5h12m-6-5v10"/>
+    </svg>
+    <header class="ws-head">
+        <h1><img width="36" height="36" src="assets/inventory-logo.svg?v=20261215.3" alt="">金牌卖家</h1>
+        <nav aria-label="业务分类">
+            <?php if ($p_us == 1 || $p_transit == 1 || $p_cn == 1 || $p_sold == 1): ?>
+            <button data-section="devices" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17V5h16v12M2 17h20v2H2zM10 8h4"/></svg>整机库存</button>
+            <?php endif; ?>
+            <?php if ($p_parts == 1 || $p_parts_sold == 1): ?>
+            <button data-section="parts" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>零配件</button>
+            <?php endif; ?>
+            <?php if ($p_repair == 1 || $p_repair_done == 1): ?>
+            <button data-section="repair" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14.2 4.4a5.5 5.5 0 0 0-6.9 7L2.9 16a3.1 3.1 0 1 0 4.4 4.4l4.6-4.6a5.6 5.6 0 0 0 7-7l-3.7 3.5-3-1-1-3.2z"/></svg>售后维修</button>
+            <?php endif; ?>
+        </nav>
+        <div class="ws-account">
+            <div class="hidden lg:flex items-center gap-2 text-slate-500"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4m8-4v4"/></svg><time id="widget_datetime"></time></div>
             <div class="relative" id="userMenuContainer">
-                <div class="flex items-center gap-2 cursor-pointer hover:bg-white/10 px-2 py-1.5 rounded-lg transition-colors" onclick="document.getElementById('userMenu').classList.toggle('hidden')">
+                <button type="button" class="ws-user" aria-label="账号菜单" onclick="document.getElementById('userMenu').classList.toggle('hidden')">
                     <?php if($is_sub_account): ?>
-                        <div class="w-7 h-7 rounded-full bg-orange-500 text-white flex items-center justify-center text-xs font-bold shadow-inner">员工</div>
+                        <div class="w-7 h-7 rounded-full bg-orange-500 text-white flex items-center justify-center text-xs font-bold">员工</div>
                     <?php else: ?>
-                        <div class="w-7 h-7 rounded-full bg-white text-[#8B0000] flex items-center justify-center text-[13px] font-black shadow-inner"><?php echo e(first_character((string) ($_SESSION['username'] ?? '用'))); ?></div>
+                        <div class="w-7 h-7 rounded-full bg-red-50 text-[#b51624] flex items-center justify-center text-[13px] font-bold"><?php echo e(first_character((string) ($_SESSION['username'] ?? '用'))); ?></div>
                     <?php endif; ?>
                     <span class="text-[14px] font-bold tracking-wide"><?php echo htmlspecialchars($_SESSION['username'] ?? '预览用户'); ?></span>
                     <svg class="w-4 h-4 opacity-70" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-                </div>
+                </button>
                 <div id="userMenu" class="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-100 hidden flex-col py-1.5 text-slate-700 z-50">
                     <?php if(!empty($is_initial_admin) && $is_initial_admin): ?>
                     <div class="px-4 py-2 bg-slate-50 text-[11px] font-bold text-slate-400 border-b border-slate-100 mb-1">
                         系统当前有 <?php echo $user_count; ?> 位用户注册
                     </div>
                     <?php endif; ?>
-                    <div class="px-4 py-2.5 hover:bg-slate-50 cursor-pointer flex items-center gap-2 font-bold text-[13px] transition-colors" onclick="document.getElementById('userMenu').classList.add('hidden'); openSettingsModal();">⚙️ 系统设置</div>
+                    <button class="w-full flex items-center gap-2 px-4 py-2 hover:bg-slate-50" onclick="document.getElementById('userMenu').classList.add('hidden'); openSettingsModal();"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-setting"/></svg>系统设置</button>
                     <div class="border-t border-slate-100 my-1"></div>
                     <form method="POST" action="logout.php">
                         <input type="hidden" name="_csrf_token" value="<?php echo e(csrf_token()); ?>">
-                        <button type="submit" class="w-full px-4 py-2.5 hover:bg-red-50 hover:text-red-600 cursor-pointer flex items-center gap-2 font-bold text-[13px] transition-colors">🚪 退出登录</button>
+                        <button type="submit" class="w-full px-4 py-2.5 hover:bg-red-50 hover:text-red-600 cursor-pointer flex items-center gap-2 font-bold text-[13px] transition-colors"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-logout"/></svg>退出登录</button>
                     </form>
                 </div>
             </div>
         </div>
     </header>
 
-    <div class="bg-white flex-none border-b border-slate-200 px-4 py-2 flex flex-wrap gap-4 items-center justify-between shadow-sm z-10 relative">
-        <div class="flex flex-1 items-center gap-3 min-w-[400px]">
-            <div class="relative w-full max-w-sm group">
-                <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none"><svg class="w-4 h-4 text-slate-400 group-focus-within:text-[#8B0000] transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg></div>
-                <input type="text" id="searchInput" onkeypress="if(event.keyCode===13) handleSearch()" placeholder="全局检索 日期/编号/收货人/备注... (按回车)" class="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded pl-9 pr-3 py-1.5 text-sm outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all font-medium">
+    <main class="ws-main">
+        <div class="ws-panel">
+            <div class="ws-bar">
+                <div class="ws-tabs" role="group" aria-label="仓库和状态">
+                    <?php if ($p_us == 1): ?><button data-section="devices" onclick="switchTab('US')" id="tab_US" class="tab-btn" hidden>美国仓</button><?php endif; ?>
+                    <?php if ($p_transit == 1): ?><button data-section="devices" onclick="switchTab('TRANSIT')" id="tab_TRANSIT" class="tab-btn" hidden>国外途中</button><?php endif; ?>
+                    <?php if ($p_cn == 1): ?><button data-section="devices" onclick="switchTab('CN_WH')" id="tab_CN_WH" class="tab-btn" hidden>国内仓</button><?php endif; ?>
+                    <?php if ($p_sold == 1): ?><button data-section="devices" onclick="switchTab('SOLD')" id="tab_SOLD" class="tab-btn" hidden>已售出</button><?php endif; ?>
+                    <?php if ($p_parts == 1): ?><button data-section="parts" onclick="switchTab('PARTS')" id="tab_PARTS" class="tab-btn" hidden>零配件仓</button><?php endif; ?>
+                    <?php if ($p_parts_sold == 1): ?><button data-section="parts" onclick="switchTab('PARTS_SOLD')" id="tab_PARTS_SOLD" class="tab-btn" hidden>已售配件</button><?php endif; ?>
+                    <?php if ($p_repair == 1): ?><button data-section="repair" onclick="switchTab('REPAIR')" id="tab_REPAIR" class="tab-btn" hidden>维修中</button><?php endif; ?>
+                    <?php if ($p_repair_done == 1): ?><button data-section="repair" onclick="switchTab('REPAIR_DONE')" id="tab_REPAIR_DONE" class="tab-btn" hidden>维修完毕</button><?php endif; ?>
+                </div>
+                <div class="ws-tools">
+                    <button id="resumeDraft" class="ws-files" hidden>恢复草稿</button>
+                    <button id="wsLock" class="ws-files" hidden onclick="toggleFinanceLock()"></button>
+                    <div class="ws-search">
+                        <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg>
+                        <input type="search" id="searchInput" aria-label="搜索当前列表" maxlength="100" autocomplete="off" placeholder="搜索当前列表">
+                        <kbd>/</kbd>
+                    </div>
+                    <?php if ($perm_import || $perm_download_tpl || $perm_export): ?>
+                    <div>
+                        <button class="ws-files" onclick="toggleActions(this)" aria-expanded="false"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>导入导出<svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                        <div class="ws-menu" hidden>
+                            <?php if ($perm_import): ?>
+                            <button onclick="document.getElementById('excelUpload').click()"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>批量导入</button>
+                            <?php endif; ?>
+                            <?php if ($perm_download_tpl): ?><button onclick="downloadTemplate()"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8l-5-5v5h5M9 12h6m-6 4h6"/></svg>下载模板</button><?php endif; ?>
+                            <?php if ($perm_export): ?><button onclick="exportToExcel()"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出当前页</button><?php endif; ?>
+                        </div>
+                        <?php if ($perm_import): ?><input type="file" id="excelUpload" accept=".xlsx, .xls" hidden onchange="handleExcelUpload(event)"><?php endif; ?>
+                    </div>
+                    <?php endif; ?>
+                    <?php if ($perm_add): ?><button class="ws-add" onclick="openModal()"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>新增记录</button><?php endif; ?>
+                </div>
             </div>
-            <button onclick="handleSearch()" class="bg-slate-800 text-white px-4 py-1.5 rounded text-sm font-bold shadow-sm hover:bg-slate-700 transition-all">搜索</button>
             <?php if($perm_edit == 1 || $perm_delete == 1): ?>
-            <div id="batchActionPanel" class="hidden flex items-center gap-2 bg-[#FDE8E8] px-3 py-1 rounded border border-[#F8B4B4] shadow-sm transition-all text-sm">
+            <div id="batchActionPanel" class="hidden flex flex-wrap items-center gap-3 px-4 py-2 bg-red-50 text-sm">
                 <span class="font-bold text-[#8B0000]">已选 <span id="selectedCount">0</span> 项</span>
                 <div class="w-[1px] h-3 bg-[#F8B4B4] mx-1"></div>
                 <?php if($perm_edit == 1): ?>
-                <button onclick="openBatchEditModal()" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">✏️ 批量编辑</button>
+                <button onclick="openBatchEditModal()" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">批量编辑</button>
                 <span class="text-slate-300">|</span>
-                <button onclick="executeBatchMove()" id="batchMoveBtn" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">⚡ 批量流转</button>
+                <button onclick="executeBatchMove()" id="batchMoveBtn" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">批量流转</button>
                 <span class="text-slate-300">|</span>
                 <?php endif; ?>
                 <?php if($perm_delete == 1): ?>
-                <button onclick="executeBatchDelete()" class="text-red-500 hover:text-red-700 font-bold transition-colors">🗑️ 删除</button>
+                <button onclick="executeBatchDelete()" class="text-red-500 hover:text-red-700 font-bold transition-colors">删除</button>
                 <?php endif; ?>
             </div>
             <?php endif; ?>
-        </div>
-        <div class="flex items-center gap-2 text-sm">
-            <?php if($perm_download_tpl == 1): ?>
-            <button onclick="downloadTemplate()" class="text-slate-600 hover:bg-slate-100 border border-transparent hover:border-slate-200 px-3 py-1.5 rounded font-medium transition-all">下载模板</button>
-            <?php endif; ?>
-            <?php if($perm_import == 1): ?>
-            <label class="text-slate-600 hover:bg-slate-100 border border-transparent hover:border-slate-200 px-3 py-1.5 rounded font-medium cursor-pointer transition-all">
-                批量导入 <input type="file" id="excelUpload" accept=".xlsx, .xls" class="hidden" onchange="handleExcelUpload(event)">
-            </label>
-            <?php endif; ?>
-            <?php if($perm_add == 1): ?>
-            <button onclick="openModal()" class="bg-[#8B0000] hover:bg-[#600000] text-white px-4 py-1.5 rounded font-bold shadow-sm transition-all flex items-center gap-1">➕ 新增记录</button>
-            <?php endif; ?>
-            <?php if($perm_export == 1): ?>
-            <button onclick="exportToExcel()" class="bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 px-3 py-1.5 rounded font-medium shadow-sm transition-all">导出当前页</button>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <main class="flex-1 w-full px-4 py-3 flex flex-col min-h-0">
-        <div class="flex-1 flex flex-col min-h-0 bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-            <div class="flex-none flex items-center px-4 py-2.5 bg-slate-50 border-b border-slate-200 gap-1 overflow-x-auto hide-scrollbar">
-                <?php if($p_us == 1): ?><button onclick="switchTab('US')" id="tab_US" class="tab-btn whitespace-nowrap">🇺🇸 美国仓</button><?php endif; ?>
-                <?php if($p_transit == 1): ?><button onclick="switchTab('TRANSIT')" id="tab_TRANSIT" class="tab-btn whitespace-nowrap">🚢 国外途中</button><?php endif; ?>
-                <?php if($p_cn == 1): ?><button onclick="switchTab('CN_WH')" id="tab_CN_WH" class="tab-btn whitespace-nowrap">🇨🇳 国内仓</button><?php endif; ?>
-                <?php if($p_sold == 1): ?><button onclick="switchTab('SOLD')" id="tab_SOLD" class="tab-btn whitespace-nowrap">✅ 已售出</button><?php endif; ?>
-
-                <div class="w-[1px] h-5 bg-slate-200 mx-2 shrink-0"></div>
-
-                <?php if($p_parts == 1): ?><button onclick="switchTab('PARTS')" id="tab_PARTS" class="tab-btn whitespace-nowrap">🔌 零配件仓</button><?php endif; ?>
-                <?php if($p_parts_sold == 1): ?><button onclick="switchTab('PARTS_SOLD')" id="tab_PARTS_SOLD" class="tab-btn whitespace-nowrap">🛒 已售配件</button><?php endif; ?>
-
-                <div class="flex-grow"></div>
-
-                <?php if($p_repair == 1): ?><button onclick="switchTab('REPAIR')" id="tab_REPAIR" class="tab-btn whitespace-nowrap">🛠️ 售后维修</button><?php endif; ?>
-                <?php if($p_repair_done == 1): ?><button onclick="switchTab('REPAIR_DONE')" id="tab_REPAIR_DONE" class="tab-btn whitespace-nowrap">📦 维修完毕</button><?php endif; ?>
-            </div>
 
             <div id="statsSummaryPanel" class="hidden flex-none bg-white border-b border-slate-100 p-3 overflow-y-auto"></div>
 
-            <div class="flex-1 overflow-y-auto">
+            <div class="ws-scroll flex-1 overflow-auto">
                 <table class="w-full text-left text-sm border-collapse select-text">
                     <thead id="tableHead" class="bg-[#F8F9FA] text-slate-500 sticky top-0 z-10 shadow-sm"></thead>
                     <tbody id="tableBody" class="divide-y divide-slate-100 bg-white select-text"><tr><td colspan="14" class="text-center py-20 text-slate-400">数据加载中...</td></tr></tbody>
                 </table>
             </div>
 
+            <div class="ws-footer"><span id="wsCount" aria-live="polite"></span><div id="wsTotals"></div></div>
             <div id="paginationPanel" class="flex-none p-2.5 bg-[#F8F9FA] border-t border-slate-200 flex justify-between items-center hidden text-sm">
                 <div class="text-slate-500 font-medium ml-2" id="pageInfo"></div>
                 <div class="flex gap-2 mr-2" id="pageControls"></div>
@@ -435,11 +587,11 @@ if ($is_initial_admin) {
         </div>
     </main>
 
-    <div id="dispatchModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
+    <div id="dispatchModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-sm rounded-xl shadow-2xl overflow-hidden modal-enter border border-slate-100" id="dispatchContent">
             <div class="px-6 py-4 bg-indigo-50 border-b border-indigo-100 flex justify-between items-center">
-                <h3 class="font-black text-base text-indigo-900" id="dispatchTitle">🛒 拆分出库</h3>
-                <button onclick="closeDispatchModal()" class="text-indigo-400 hover:text-indigo-600 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <h3 class="font-black text-base text-indigo-900" id="dispatchTitle">拆分出库</h3>
+                <button type="button" aria-label="关闭" onclick="closeDispatchModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="p-6">
                 <form id="dispatchForm" onsubmit="submitDispatch(event)" class="space-y-4">
@@ -453,7 +605,7 @@ if ($is_initial_admin) {
 
                     <div>
                         <label class="block text-sm font-bold text-slate-700 mb-1">单件收款 (¥)</label>
-                        <input type="number" step="0.01" id="dispatch_unit_collected" placeholder="卖了多少钱/件" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all">
+                        <input type="number" step="0.01" id="dispatch_unit_collected" placeholder="输入单件收款金额" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all">
                     </div>
 
                     <div>
@@ -470,11 +622,11 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="batchEditModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[60] hidden flex items-center justify-center p-4">
+    <div id="batchEditModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[60] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-lg rounded-xl shadow-2xl overflow-hidden modal-enter border border-slate-100" id="batchEditContent">
             <div class="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
-                <h3 class="font-black text-base text-slate-800">✏️ 批量编辑数据</h3>
-                <button onclick="closeBatchEditModal()" class="text-slate-400 hover:text-slate-600 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <h3 class="font-black text-base text-slate-800">批量编辑</h3>
+                <button type="button" aria-label="关闭" onclick="closeBatchEditModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="p-6">
                 <form id="batchEditForm" onsubmit="submitBatchEdit(event)" class="space-y-4">
@@ -492,14 +644,14 @@ if ($is_initial_admin) {
                     <div id="batch_cost_container" class="flex items-center gap-3">
                         <input type="checkbox" name="update_cost" id="chk_batch_cost" onchange="document.getElementById('batch_cost').disabled = !this.checked" class="custom-checkbox flex-none">
                         <label for="chk_batch_cost" class="text-sm font-bold w-16 text-slate-700 cursor-pointer">单件成本(¥)</label>
-                        <input type="number" step="0.01" name="unit_cost" id="batch_cost" disabled placeholder="0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
+                        <input type="number" step="0.01" name="unit_cost" id="batch_cost" disabled required min="0" placeholder="清零请输入 0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
                     </div>
+                    <?php endif; ?>
                     <div id="batch_freight_container" class="flex items-center gap-3">
                         <input type="checkbox" name="update_freight" id="chk_batch_freight" onchange="document.getElementById('batch_freight').disabled = !this.checked" class="custom-checkbox flex-none">
                         <label for="chk_batch_freight" class="text-sm font-bold w-16 text-slate-700 cursor-pointer">单件运费(¥)</label>
-                        <input type="number" step="0.01" name="unit_freight" id="batch_freight" disabled placeholder="0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
+                        <input type="number" step="0.01" name="unit_freight" id="batch_freight" disabled required min="0" placeholder="清零请输入 0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
                     </div>
-                    <?php endif; ?>
                     <div class="flex items-center gap-3">
                         <input type="checkbox" name="update_receiver" id="chk_batch_receiver" onchange="document.getElementById('batch_receiver').disabled = !this.checked" class="custom-checkbox flex-none">
                         <label for="chk_batch_receiver" class="text-sm font-bold w-16 text-slate-700 cursor-pointer">收货人</label>
@@ -513,7 +665,7 @@ if ($is_initial_admin) {
                     <div class="flex items-center gap-3">
                         <input type="checkbox" name="update_collected_amount" id="chk_batch_collected_amount" onchange="document.getElementById('batch_collected_amount').disabled = !this.checked" class="custom-checkbox flex-none">
                         <label for="chk_batch_collected_amount" class="text-sm font-bold w-16 text-slate-700 cursor-pointer">单件收款(¥)</label>
-                        <input type="number" step="0.01" name="unit_collected" id="batch_collected_amount" disabled placeholder="0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
+                        <input type="number" step="0.01" name="unit_collected" id="batch_collected_amount" disabled required min="0" placeholder="清零请输入 0" class="flex-1 text-sm border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-50 text-right outline-none focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] transition-all">
                     </div>
                     <div class="mt-6 pt-4 border-t border-slate-100 flex justify-end gap-3">
                         <button type="button" onclick="closeBatchEditModal()" class="px-5 py-2 text-sm bg-slate-100 text-slate-600 font-bold rounded-lg hover:bg-slate-200 transition-all">取消</button>
@@ -524,31 +676,31 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="settingsModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[110] hidden flex items-center justify-center p-4">
+    <div id="settingsModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[110] hidden flex items-center justify-center p-4">
         <div class="bg-slate-50 w-full max-w-4xl h-[650px] rounded-xl shadow-2xl overflow-hidden modal-enter flex flex-col border border-slate-200" id="settingsContent">
             <div class="px-6 py-4 bg-white border-b border-slate-200 flex justify-between items-center shadow-sm z-10">
-                <h3 class="font-black text-base text-slate-800 flex items-center gap-2">⚙️ 系统偏好设置</h3>
-                <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-600 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <h3 class="font-black text-base text-slate-800 flex items-center gap-2"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-setting"/></svg>系统设置</h3>
+                <button type="button" aria-label="关闭" onclick="closeSettingsModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="flex flex-1 overflow-hidden">
-                <div class="w-[200px] bg-white border-r border-slate-200 flex flex-col p-4 gap-2">
-                    <button onclick="switchSetTab('pwd')" id="setTab_pwd" class="set-tab-btn w-full px-4 py-3 text-left text-[14px] font-bold rounded-xl transition-all bg-slate-800 text-white shadow-md">🛡️ 账号安全</button>
+                <div class="settings-nav" role="group" aria-label="设置分类">
+                    <button onclick="switchSetTab('pwd')" id="setTab_pwd" class="set-tab-btn"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-shield"/></svg>账号安全</button>
                     <?php if(!$is_sub_account): ?>
-                    <button onclick="switchSetTab('tabs')" id="setTab_tabs" class="set-tab-btn w-full px-4 py-3 text-left text-[14px] font-bold rounded-xl transition-all text-slate-500 hover:bg-slate-100">🖥️ 仓库配置</button>
-                    <button onclick="switchSetTab('sub')" id="setTab_sub" class="set-tab-btn w-full px-4 py-3 text-left text-[14px] font-bold rounded-xl transition-all text-slate-500 hover:bg-slate-100">👥 员工管理</button>
-                    <button onclick="switchSetTab('audit')" id="setTab_audit" class="set-tab-btn w-full px-4 py-3 text-left text-[14px] font-bold rounded-xl transition-all text-slate-500 hover:bg-slate-100">📋 操作日志</button>
+                    <button onclick="switchSetTab('tabs')" id="setTab_tabs" class="set-tab-btn"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-warehouse"/></svg>仓库配置</button>
+                    <button onclick="switchSetTab('sub')" id="setTab_sub" class="set-tab-btn"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-users"/></svg>员工管理</button>
+                    <button onclick="switchSetTab('audit')" id="setTab_audit" class="set-tab-btn"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-audit"/></svg>操作日志</button>
                     <?php endif; ?>
                     <?php if($is_initial_admin): ?>
-                    <button onclick="switchSetTab('registration')" id="setTab_registration" class="set-tab-btn w-full px-4 py-3 text-left text-[14px] font-bold rounded-xl transition-all text-slate-500 hover:bg-slate-100">🌐 注册管理</button>
+                    <button onclick="switchSetTab('registration')" id="setTab_registration" class="set-tab-btn"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-register"/></svg>注册管理</button>
                     <?php endif; ?>
                 </div>
 
-                <div class="flex-1 p-6 overflow-y-auto">
+                <div class="settings-body">
                     <div id="setPanel_pwd" class="space-y-6">
 
                         <?php if(!$is_sub_account && empty($currentUser['sec_q1'])): ?>
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">🛡️ 绑定密保 (老账号必填)</h4>
+                        <div class="settings-section">
+                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">设置密保问题</h4>
                             <div class="space-y-3 mb-4">
                                 <div>
                                     <select id="my_q1" class="w-full text-sm border border-slate-200 rounded-t-lg px-4 py-2.5 bg-slate-50 outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all">
@@ -585,9 +737,9 @@ if ($is_initial_admin) {
                         </div>
                         <?php endif; ?>
 
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+                        <div class="settings-section">
                             <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100 flex justify-between items-center">
-                                <span>🔒 财务保险箱密码</span>
+                                <span>财务保险箱密码</span>
                                 <?php if(!$is_sub_account): ?>
                                     <button onclick="openLockRecModal()" class="text-xs font-bold text-slate-500 hover:text-red-600 bg-slate-50 px-3 py-1 rounded border border-slate-200 transition-all">找回密码</button>
                                 <?php else: ?>
@@ -595,39 +747,39 @@ if ($is_initial_admin) {
                                 <?php endif; ?>
                             </h4>
                             <div class="flex flex-col gap-3">
-                                <input type="password" id="my_old_lock" placeholder="原保险箱密码 (如未设置请留空)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all">
-                                <input type="password" id="my_lock_pwd" placeholder="新保险箱密码 (留空即关闭保险箱)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all">
-                                <button onclick="saveLockPwd()" class="w-full bg-[#8B0000] hover:bg-[#600000] text-white font-bold px-4 py-2.5 rounded-lg text-sm shadow-sm transition-all mt-1">验证并保存</button>
+                                <label class="settings-field"><span>原保险箱密码</span><input type="password" id="my_old_lock" placeholder="未设置可留空" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all"></label>
+                                <label class="settings-field"><span>新保险箱密码</span><input type="password" id="my_lock_pwd" placeholder="留空将关闭保险箱密码" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all"></label>
+                                <button onclick="saveLockPwd()" class="w-full bg-[#8B0000] hover:bg-[#600000] text-white font-bold px-4 py-2.5 rounded-lg text-sm shadow-sm transition-all mt-1">保存密码</button>
                             </div>
                         </div>
 
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">🔑 修改登录密码</h4>
+                        <div class="settings-section">
+                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">修改登录密码</h4>
                             <div class="flex flex-col gap-3">
-                                <input type="password" id="my_old_pwd" placeholder="输入【原登录密码】" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all">
-                                <input type="password" id="my_new_pwd" placeholder="输入【新登录密码】" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all">
-                                <input type="password" id="my_new_pwd_confirm" placeholder="再次输入【新登录密码】确认" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all">
-                                <button onclick="changeMyPwd()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2.5 rounded-lg text-sm shadow-sm transition-all mt-1">验证并修改</button>
+                                <label class="settings-field"><span>原登录密码</span><input type="password" id="my_old_pwd" placeholder="请输入当前密码" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all"></label>
+                                <label class="settings-field"><span>新登录密码</span><input type="password" id="my_new_pwd" autocomplete="new-password" minlength="<?= LOGIN_PASSWORD_MIN_LENGTH ?>" maxlength="128" placeholder="至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all"></label>
+                                <label class="settings-field"><span>确认新密码</span><input type="password" id="my_new_pwd_confirm" placeholder="请再次输入新密码" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all"></label>
+                                <button onclick="changeMyPwd()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2.5 rounded-lg text-sm shadow-sm transition-all mt-1">修改密码</button>
                             </div>
                         </div>
 
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">⏱️ 自动退出保护</h4>
+                        <div class="settings-section">
+                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">无操作自动锁定</h4>
                             <div class="flex gap-3">
                                 <select id="my_timeout" class="flex-1 border border-slate-200 bg-slate-50 rounded-lg px-4 py-2.5 text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-slate-400 focus:bg-white transition-all">
-                                    <option value="1" <?php if($timeout_minutes==1) echo 'selected'; ?>>1 分钟无操作退出</option>
-                                    <option value="3" <?php if($timeout_minutes==3) echo 'selected'; ?>>3 分钟无操作退出</option>
-                                    <option value="5" <?php if($timeout_minutes==5) echo 'selected'; ?>>5 分钟无操作退出</option>
-                                    <option value="10" <?php if($timeout_minutes==10) echo 'selected'; ?>>10 分钟无操作退出</option>
-                                    <option value="20" <?php if($timeout_minutes==20) echo 'selected'; ?>>20 分钟无操作退出</option>
+                                    <option value="1" <?php if($timeout_minutes==1) echo 'selected'; ?>>1 分钟</option>
+                                    <option value="3" <?php if($timeout_minutes==3) echo 'selected'; ?>>3 分钟</option>
+                                    <option value="5" <?php if($timeout_minutes==5) echo 'selected'; ?>>5 分钟</option>
+                                    <option value="10" <?php if($timeout_minutes==10) echo 'selected'; ?>>10 分钟</option>
+                                    <option value="20" <?php if($timeout_minutes==20) echo 'selected'; ?>>20 分钟</option>
                                 </select>
                                 <button onclick="saveTimeout()" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-6 py-2.5 rounded-lg text-sm shadow-sm transition-all">保存</button>
                             </div>
                         </div>
 
                         <?php if(!$is_sub_account && !$is_initial_admin): ?>
-                        <div class="bg-white border border-red-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-red-600 mb-4 pb-3 border-b border-red-100">⚠️ 危险注销</h4>
+                        <div class="settings-section danger">
+                            <h4 class="font-black text-[15px] text-red-600 mb-4 pb-3 border-b border-red-100">注销账号</h4>
                             <div class="flex gap-3">
                                 <input type="password" id="my_delete_pwd" placeholder="输入登录密码验证身份" class="flex-1 bg-red-50/50 border border-red-200 rounded-lg px-4 py-2.5 text-sm outline-none focus:bg-white focus:ring-1 focus:ring-red-400 transition-all">
                                 <button onclick="deleteMyAccount()" class="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm shadow-sm transition-all">永久注销账号</button>
@@ -637,48 +789,46 @@ if ($is_initial_admin) {
                     </div>
 
                     <?php if(!$is_sub_account): ?>
-                    <div id="setPanel_tabs" class="hidden space-y-6">
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">🖥️ 标签页显示配置</h4>
-                            <div class="grid grid-cols-2 gap-4 mb-8">
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_us" class="custom-checkbox" <?php if($p_us==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🇺🇸 美国仓可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_transit" class="custom-checkbox" <?php if($p_transit==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🚢 国外途中可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_cn" class="custom-checkbox" <?php if($p_cn==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🇨🇳 国内仓可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_sold" class="custom-checkbox" <?php if($p_sold==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">✅ 已售仓可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_parts" class="custom-checkbox" <?php if($p_parts==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🔌 零配件仓可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_parts_sold" class="custom-checkbox" <?php if($p_parts_sold==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🛒 已售配件可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_repair" class="custom-checkbox" <?php if($p_repair==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🛠️ 售后维修可见</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_tab_repair_done" class="custom-checkbox" <?php if($p_repair_done==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">📦 维修完毕可见</span></label>
-                            </div>
-
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">🔒 仓库保险箱锁设置</h4>
-                            <div class="grid grid-cols-2 gap-4 mb-6">
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_us" class="custom-checkbox" <?php if($l_us==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🇺🇸 锁定美国仓财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_transit" class="custom-checkbox" <?php if($l_transit==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🚢 锁定途中仓财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_cn" class="custom-checkbox" <?php if($l_cn==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🇨🇳 锁定国内仓财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_sold" class="custom-checkbox" <?php if($l_sold==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">✅ 锁定已售仓财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_parts" class="custom-checkbox" <?php if($l_parts==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🔌 锁定配件仓财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_parts_sold" class="custom-checkbox" <?php if($l_parts_sold==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🛒 锁定已售配件财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_repair" class="custom-checkbox" <?php if($l_repair==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">🛠️ 锁定售后维修财务</span></label>
-                                <label class="flex items-center gap-3"><input type="checkbox" id="master_lock_repair_done" class="custom-checkbox" <?php if($l_repair_done==1) echo 'checked'; ?>><span class="text-sm font-bold text-slate-700">📦 锁定维修完毕财务</span></label>
-                            </div>
-                            <button onclick="saveMasterTabs()" class="w-full bg-[#8B0000] hover:bg-[#600000] text-white font-bold px-4 py-3 rounded-lg text-sm shadow-sm transition-all mt-4">保存配置并生效</button>
-                        </div>
+                    <div id="setPanel_tabs" class="hidden">
+                        <section class="settings-section">
+                            <h4>仓库显示与财务保护</h4>
+                            <p class="settings-note">锁定后隐藏采购成本、总成本和利润。运费、收款与库存流转仍按员工权限开放。</p>
+                            <table class="warehouse-settings">
+                                <thead><tr><th>仓库 / 状态</th><th>显示</th><th>锁定成本与利润</th></tr></thead>
+                                <tbody>
+                                <?php
+                                $warehouses = [
+                                    'us'=>['美国仓',$p_us,$l_us], 'transit'=>['国外途中',$p_transit,$l_transit],
+                                    'cn'=>['国内仓',$p_cn,$l_cn], 'sold'=>['已售出',$p_sold,$l_sold],
+                                    'parts'=>['零配件仓',$p_parts,$l_parts], 'parts_sold'=>['已售配件',$p_parts_sold,$l_parts_sold],
+                                    'repair'=>['维修中',$p_repair,$l_repair], 'repair_done'=>['维修完毕',$p_repair_done,$l_repair_done],
+                                ];
+                                foreach ($warehouses as $key => [$name,$visible,$locked]): ?>
+                                    <tr>
+                                        <th scope="row"><?= $name ?></th>
+                                        <td><label><input type="checkbox" id="master_tab_<?= $key ?>" aria-label="显示<?= $name ?>" class="custom-checkbox" <?= $visible ? 'checked' : '' ?>></label></td>
+                                        <td><label><input type="checkbox" id="master_lock_<?= $key ?>" aria-label="锁定<?= $name ?>成本与利润" class="custom-checkbox" <?= $locked ? 'checked' : '' ?>></label></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                            <div class="settings-actions"><button onclick="saveMasterTabs()" class="ui-primary">保存配置</button></div>
+                        </section>
                     </div>
 
                     <div id="setPanel_sub" class="hidden">
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+                        <div class="settings-section">
                             <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
-                                <h4 class="font-black text-[15px] text-slate-800">👥 员工账号列表</h4>
-                                <button onclick="openSubModal()" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2 rounded-lg text-sm shadow-sm transition-all">➕ 添加员工</button>
+                                <h4 class="font-black text-[15px] text-slate-800">员工账号</h4>
+                                <button onclick="openSubModal()" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2 rounded-lg text-sm shadow-sm transition-all"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-plus"/></svg>添加员工</button>
                             </div>
                             <div class="border border-slate-200 rounded-lg overflow-hidden">
                                 <table class="w-full text-left text-sm">
                                     <thead class="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                                         <tr>
                                             <th class="p-3">用户名</th>
-                                            <th class="p-3 text-center">财务</th>
-                                            <th class="p-3 text-center">历史销量</th>
+                                            <th class="p-3 text-center">成本与利润</th>
+                                            <th class="p-3 text-center">历史范围</th>
                                             <th class="p-3 text-center">操作</th>
                                         </tr>
                                     </thead>
@@ -688,11 +838,11 @@ if ($is_initial_admin) {
                         </div>
                     </div>
                     <div id="setPanel_audit" class="hidden">
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">📋 操作日志与删除恢复</h4>
+                        <div class="settings-section">
+                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">操作日志</h4>
                             <div class="border border-slate-200 rounded-lg overflow-hidden">
                                 <table class="w-full text-left text-sm">
-                                    <thead class="bg-slate-50 text-slate-500 font-bold"><tr><th class="p-3">时间</th><th class="p-3">操作人</th><th class="p-3">操作</th><th class="p-3">服务编号</th><th class="p-3 text-center">恢复</th></tr></thead>
+                                    <thead class="bg-slate-50 text-slate-500 font-bold"><tr><th class="p-3">时间</th><th class="p-3">操作人</th><th class="p-3">操作</th><th class="p-3">编号 / 账号</th><th class="p-3 text-center">恢复</th></tr></thead>
                                     <tbody id="auditEventTable"></tbody>
                                 </table>
                             </div>
@@ -701,8 +851,8 @@ if ($is_initial_admin) {
                     </div>
                     <?php if($is_initial_admin): ?>
                     <div id="setPanel_registration" class="hidden space-y-6">
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
-                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">🌐 新主账号注册方式</h4>
+                        <div class="settings-section">
+                            <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">主账号注册</h4>
                             <div class="flex gap-3">
                                 <select id="registrationMode" class="flex-1 border border-slate-200 bg-slate-50 rounded-lg px-4 py-2.5 text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-slate-400">
                                     <option value="closed">关闭注册（仅管理员添加）</option>
@@ -711,11 +861,11 @@ if ($is_initial_admin) {
                                 </select>
                                 <button onclick="saveRegistrationMode()" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm">保存模式</button>
                             </div>
-                            <p class="mt-3 text-xs text-slate-500 leading-relaxed">此设置只控制新的独立主账号。老板添加的员工账号不受影响，各主账号库存仍完全分开。</p>
+                            <p class="mt-3 text-xs text-slate-500 leading-relaxed">仅影响新主账号的注册方式。添加员工不受影响。</p>
                         </div>
-                        <div class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+                        <div class="settings-section">
                             <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
-                                <h4 class="font-black text-[15px] text-slate-800">🎟️ 邀请码</h4>
+                                <h4 class="font-black text-[15px] text-slate-800">邀请码</h4>
                                 <div class="flex gap-2">
                                     <select id="inviteExpiresDays" class="border border-slate-200 rounded-lg px-3 py-2 text-sm">
                                         <option value="1">1 天有效</option>
@@ -742,11 +892,11 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="lockRecModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[150] hidden flex items-center justify-center p-4">
+    <div id="lockRecModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[150] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden modal-enter border border-slate-100" id="lockRecContent">
             <div class="px-6 py-4 bg-orange-50 border-b border-orange-100 flex justify-between items-center">
                 <h3 class="font-black text-base text-orange-900">重置保险箱密码</h3>
-                <button onclick="closeLockRecModal()" class="text-orange-500 hover:text-orange-700 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <button type="button" aria-label="关闭" onclick="closeLockRecModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="p-6">
                 <div class="space-y-3 mb-5 bg-slate-50 p-4 rounded-lg border border-slate-200">
@@ -766,11 +916,11 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="subLockRecModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[150] hidden flex items-center justify-center p-4">
+    <div id="subLockRecModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[150] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-sm rounded-xl shadow-2xl overflow-hidden modal-enter border border-slate-100" id="subLockRecContent">
             <div class="px-6 py-4 bg-orange-50 border-b border-orange-100 flex justify-between items-center">
                 <h3 class="font-black text-base text-orange-900">重置保险箱密码</h3>
-                <button onclick="closeSubLockRecModal()" class="text-orange-500 hover:text-orange-700 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <button type="button" aria-label="关闭" onclick="closeSubLockRecModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="p-6">
                 <div class="space-y-3">
@@ -785,16 +935,17 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="verifyLockModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[200] hidden flex items-center justify-center p-4">
+    <div id="verifyLockModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[200] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-sm rounded-xl shadow-2xl overflow-hidden modal-enter" id="verifyLockContent">
             <div class="px-6 py-4 bg-slate-800 flex justify-between items-center">
-                <h3 class="font-black text-base text-white flex items-center gap-2">🔒 验证保险箱密码</h3>
-                <button onclick="closeVerifyLockModal()" class="text-slate-400 hover:text-white transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <h3 class="font-black text-base text-white flex items-center gap-2"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-lock"/></svg>验证保险箱密码</h3>
+                <button type="button" aria-label="关闭" onclick="closeVerifyLockModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="p-6">
                 <form id="verifyLockForm" onsubmit="submitVerifyLock(event)">
-                    <p class="text-sm font-bold text-slate-700 mb-1">此区域受保护，请输入您的保险箱密码：</p>
-                    <input type="password" id="verify_lock_input" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-[#8B0000] focus:ring-1 transition-all mb-5" placeholder="未设置请直接回车">
+                    <p id="draftVerifyNote" class="draft-status" hidden>草稿涉及受保护的成本或历史记录，验证后继续编辑。</p>
+                    <p class="text-sm font-bold text-slate-700 mb-1">请输入保险箱密码</p>
+                    <input type="password" id="verify_lock_input" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-[#8B0000] focus:ring-1 transition-all mb-5" placeholder="未设置密码可留空">
                     <div class="flex justify-end gap-2">
                         <button type="submit" class="px-5 py-2 text-sm font-bold text-white bg-[#8B0000] rounded-lg shadow-sm hover:bg-[#600000] transition-all">确定</button>
                     </div>
@@ -803,65 +954,56 @@ if ($is_initial_admin) {
         </div>
     </div>
 
-    <div id="subModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-4">
-        <div class="bg-white w-full max-w-sm rounded-xl shadow-2xl p-6 modal-enter border border-slate-100" id="subContent">
-            <h3 class="font-black text-base text-slate-800 mb-4" id="subModalTitle">配置员工账户</h3>
-            <form onsubmit="saveSubAcc(event)" class="flex flex-col gap-3">
+    <div id="subModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-4">
+        <div class="modal-enter" id="subContent">
+            <div class="dialog-heading">
+                <h3 id="subModalTitle">员工账号</h3>
+                <button type="button" aria-label="关闭" onclick="closeSubModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
+            </div>
+            <form id="employeeForm" onsubmit="saveSubAcc(event)">
                 <input type="hidden" id="sub_id">
-                <div>
-                    <label class="block text-sm font-bold text-slate-700 mb-1">用户名</label>
-                    <input type="text" id="sub_user" required class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all text-sm">
-                </div>
-                <div>
-                    <label class="block text-sm font-bold text-slate-700 mb-1">登录密码 <span class="text-xs text-slate-400 font-normal">(设空则不修改)</span></label>
-                    <input type="password" id="sub_pass" placeholder="输入即可强行重置" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all text-sm">
-                </div>
-                <div class="bg-slate-50 p-4 rounded-lg border border-slate-200 mt-1">
-                    <div class="text-sm font-black text-slate-800 mb-2 border-b border-slate-200 pb-1">操作权限</div>
-                    <div class="grid grid-cols-2 gap-3 mb-4">
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_fin" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">查看财务数据</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_edt" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">编辑/流转设备</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_dl" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">下载导入模版</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_imp" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">批量导入记录</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_add" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">单条新增记录</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_exp" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">导出当前页数据</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer col-span-2 mt-1"><input type="checkbox" id="sub_perm_del" class="custom-checkbox"><span class="text-sm font-bold text-red-600">彻底删除设备 (高危)</span></label>
+                <div class="employee-body">
+                    <div class="employee-fields">
+                        <label>用户名<input type="text" id="sub_user" autocomplete="off" placeholder="输入用户名" required></label>
+                        <label>登录密码<input type="password" id="sub_pass" maxlength="128" minlength="<?= LOGIN_PASSWORD_MIN_LENGTH ?>" autocomplete="new-password"></label>
                     </div>
-
-                    <div class="text-sm font-black text-slate-800 mb-2 border-b border-slate-200 pb-1 mt-3">已售仓历史查询限制</div>
-                    <div class="mb-4">
-                        <select id="sub_perm_hist" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all text-sm">
-                            <option value="999">允许查看全部历史记录 (默认)</option>
-                            <option value="6">仅允许查看最近 6 个月记录</option>
-                            <option value="3">仅允许查看最近 3 个月记录</option>
+                    <fieldset>
+                        <legend>操作权限</legend>
+                        <div class="permission-grid">
+                            <?php foreach (['add'=>'新增记录','edt'=>'编辑与流转','imp'=>'批量导入','exp'=>'导出当前页','dl'=>'下载模板','del'=>'删除记录','fin'=>'查看及编辑成本、查看利润'] as $key=>$label): ?>
+                                <label><input type="checkbox" id="sub_perm_<?= $key ?>" class="custom-checkbox"><?= $label ?></label>
+                            <?php endforeach; ?>
+                        </div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>可见仓库</legend>
+                        <div class="permission-grid warehouse-grid">
+                            <?php foreach ($warehouses ?? [] as $key=>$warehouse): ?>
+                                <label><input type="checkbox" id="sub_perm_<?= $key ?>" class="custom-checkbox"><?= $warehouse[0] ?></label>
+                            <?php endforeach; ?>
+                        </div>
+                    </fieldset>
+                    <label class="history-field">已售记录查询范围
+                        <select id="sub_perm_hist">
+                            <option value="999">全部历史记录</option>
+                            <option value="6">最近 6 个月</option>
+                            <option value="3">最近 3 个月</option>
                         </select>
-                    </div>
-
-                    <div class="text-sm font-black text-slate-800 mb-2 border-b border-slate-200 pb-1 mt-3">可见仓库</div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_us" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🇺🇸 美国仓</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_transit" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🚢 途中仓</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_cn" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🇨🇳 国内仓</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_sold" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">✅ 已售仓</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_parts" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🔌 零配件仓</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_parts_sold" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🛒 已售配件</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_repair" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">🛠️ 售后维修</span></label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="sub_perm_repair_done" class="custom-checkbox"><span class="text-sm font-bold text-slate-700">📦 维修完毕</span></label>
-                    </div>
+                    </label>
                 </div>
-                <div class="flex justify-end gap-2 mt-3">
-                    <button type="button" onclick="closeSubModal()" class="px-5 py-2 text-sm font-bold bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-all">取消</button>
-                    <button type="submit" class="px-5 py-2 text-sm font-bold text-white bg-[#8B0000] rounded-lg shadow-sm hover:bg-[#600000] transition-all">保存配置</button>
+                <div class="employee-footer">
+                    <button type="button" onclick="closeSubModal()">取消</button>
+                    <button type="submit" class="ui-primary">保存配置</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <div id="itemModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div id="itemModal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-2xl rounded-xl shadow-2xl overflow-hidden modal-enter max-h-[95vh] flex flex-col border border-slate-100" id="modalContent">
             <div class="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
                 <h3 class="font-black text-base text-slate-800" id="modalTitle">新增记录</h3>
-                <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600 transition-all duration-200"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                <button type="button" aria-label="关闭" onclick="closeModal()"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-close"/></svg></button>
             </div>
             <div class="overflow-y-auto p-6">
                 <form id="itemForm" onsubmit="saveItem(event)">
@@ -869,7 +1011,7 @@ if ($is_initial_admin) {
                     <input type="hidden" id="form_row_version" name="row_version">
                     <div class="grid grid-cols-2 gap-4">
                         <div class="col-span-2 sm:col-span-1">
-                            <label class="block text-sm font-bold text-slate-700 mb-1">服务编号/配件型号*</label>
+                            <label class="block text-sm font-bold text-slate-700 mb-1">服务编号 / 配件型号 *</label>
                             <input type="text" id="form_service_no" name="service_no" required class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all">
                         </div>
                         <div class="col-span-2 sm:col-span-1">
@@ -895,7 +1037,7 @@ if ($is_initial_admin) {
                         </div>
 
                         <div class="col-span-2">
-                            <label class="block text-sm font-bold text-slate-700 mb-1">配置/规格说明</label>
+                            <label class="block text-sm font-bold text-slate-700 mb-1">配置 / 规格</label>
                             <input type="text" id="form_config_desc" name="config_desc" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all">
                         </div>
                         <div class="col-span-2">
@@ -909,12 +1051,12 @@ if ($is_initial_admin) {
                             <input type="number" step="0.01" id="form_unit_cost" name="unit_cost" oninput="updateModalTotals()" placeholder="0" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all text-right">
                             <div class="text-[11px] text-slate-400 mt-1 font-medium text-right pr-1" id="modal_cost_total" style="display:none;">总成本计: ¥0.00</div>
                         </div>
+                        <?php endif; ?>
                         <div id="modal_freight_container" class="col-span-2 sm:col-span-1">
                             <label class="block text-sm font-bold text-slate-700 mb-1" id="lbl_freight">运费 (¥)</label>
                             <input type="number" step="0.01" id="form_unit_freight" name="unit_freight" oninput="updateModalTotals()" placeholder="0" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all text-right">
                             <div class="text-[11px] text-slate-400 mt-1 font-medium text-right pr-1" id="modal_freight_total" style="display:none;">总运费计: ¥0.00</div>
                         </div>
-                        <?php endif; ?>
                         <div class="col-span-2 sm:col-span-1">
                             <label class="block text-sm font-bold text-slate-700 mb-1">收货人</label>
                             <input type="text" id="form_receiver" name="receiver" autocomplete="off" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all">
@@ -988,7 +1130,6 @@ if ($is_initial_admin) {
     let summaryData = null;
     let currentSearchTerm = '';
     let currentDateFilter = null;
-    let userSelectedAll = false;
     let currentPage = 1;
     const ITEMS_PER_PAGE = 50;
 
@@ -999,6 +1140,7 @@ if ($is_initial_admin) {
     let lastKnownUpdate = null;
     let inventoryLoadGeneration = 0;
     let inventoryManualLoading = false;
+    let inventoryListReady = false;
     let silentRefreshRunning = false;
     let financialMutationInFlight = false;
 
@@ -1014,11 +1156,11 @@ if ($is_initial_admin) {
         if (response.finance_unlocked !== false || !isFinanceUnlocked) return false;
         isFinanceUnlocked = false;
         lastKnownUpdate = null;
-        // Remove cached money immediately, even if the subsequent list request fails.
+        // Remove protected costs and profits even if refreshing the list fails.
         const mask = value => {
             if (!value || typeof value !== 'object') return;
             Object.keys(value).forEach(key => {
-                if (['cost_rmb','freight','collected_amount','profit','tc','tf','tp'].includes(key)) value[key] = '***';
+                if (['cost_rmb','profit','tc','tp'].includes(key)) value[key] = '***';
                 else mask(value[key]);
             });
         };
@@ -1027,11 +1169,18 @@ if ($is_initial_admin) {
         // Keep non-financial drafts intact, but stop displaying/submitting money
         // that was copied into an editor before the grant was revoked.
         if (LOCK_TABS[currentTab] === 1) {
-            ['form_unit_cost','form_unit_freight','form_unit_collected'].forEach(id => {
+            document.getElementById('modal_cost_container')?.classList.add('hidden');
+            document.getElementById('batch_cost_container')?.classList.add('hidden');
+            const costCheck = document.getElementById('chk_batch_cost');
+            if (costCheck) {
+                costCheck.checked = false;
+                costCheck.disabled = true;
+            }
+            ['form_unit_cost', 'batch_cost'].forEach(id => {
                 const field = document.getElementById(id);
                 if (field) { field.value = ''; field.disabled = true; }
             });
-            ['modal_cost_total','modal_freight_total','modal_collected_total'].forEach(id => {
+            ['modal_cost_total'].forEach(id => {
                 const label = document.getElementById(id);
                 if (label) label.innerText = '';
             });
@@ -1055,56 +1204,144 @@ if ($is_initial_admin) {
         return JSON.stringify(versions);
     }
 
-    window.onload = () => {
+    window.onload = async () => {
+        if (inventoryScreenLocked() || await window.inventoryDrafts?.restore()) return;
         if(currentTab !== 'NONE') switchTab(currentTab);
+        else {
+            searchBox.disabled = true;
+            document.getElementById('tableBody').innerHTML = '<tr><td class="text-center py-16 text-slate-500" colspan="14">暂无可见仓库，请联系管理员分配权限。</td></tr>';
+        }
     };
 
     const fmtMoney = (num) => {
-        return (parseFloat(num) || 0).toString();
+        return (parseFloat(num) || 0).toLocaleString('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
     };
 
     const statusFlow = {
-        'US': { next: 'TRANSIT', nextLabel: '发往国外', icon: '🚢', color: 'blue' },
-        'TRANSIT': { next: 'CN_WH', nextLabel: '到达国内仓', icon: '🏭', color: 'indigo' },
-        'CN_WH': { next: 'SOLD', nextLabel: '标记已售', icon: '✅', color: 'emerald' },
-        'SOLD': { next: 'CN_WH', nextLabel: '退回国内仓', icon: '🔙', color: 'orange' },
-        'PARTS': { next: 'PARTS_SOLD', nextLabel: '配件已售', icon: '🛒', color: 'indigo' },
-        'PARTS_SOLD': { next: 'PARTS', nextLabel: '退回配件仓', icon: '🔙', color: 'orange' },
-        'REPAIR': { next: 'REPAIR_DONE', nextLabel: '修好完毕', icon: '📦', color: 'emerald' },
-        'REPAIR_DONE': { next: 'REPAIR', nextLabel: '重新维修', icon: '🛠️', color: 'red' }
+        'US': { next: 'TRANSIT', nextLabel: '转为国外途中' },
+        'TRANSIT': { next: 'CN_WH', nextLabel: '到达国内仓' },
+        'CN_WH': { next: 'SOLD', nextLabel: '标记已售' },
+        'SOLD': { next: 'CN_WH', nextLabel: '退回国内仓' },
+        'PARTS': { next: 'PARTS_SOLD', nextLabel: '配件已售' },
+        'PARTS_SOLD': { next: 'PARTS', nextLabel: '退回配件仓' },
+        'REPAIR': { next: 'REPAIR_DONE', nextLabel: '维修完毕' },
+        'REPAIR_DONE': { next: 'REPAIR', nextLabel: '重新维修' }
     };
 
-    function switchTab(status) {
-        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    let actionButton = null;
+    function closeActions() {
+        if (!actionButton) return;
+        actionButton.nextElementSibling.hidden = true;
+        actionButton.setAttribute('aria-expanded', 'false');
+        actionButton = null;
+    }
+    function toggleActions(button) {
+        const wasOpen = actionButton === button;
+        closeActions();
+        if (wasOpen) return;
+        actionButton = button;
+        const menu = button.nextElementSibling;
+        button.setAttribute('aria-expanded', 'true');
+        menu.hidden = false;
+        const box = button.getBoundingClientRect();
+        menu.style.left = Math.max(8, box.right - menu.offsetWidth) + 'px';
+        menu.style.top = (box.bottom + menu.offsetHeight + 16 > innerHeight
+            ? Math.max(8, box.top - menu.offsetHeight - 8) : box.bottom + 8) + 'px';
+        menu.querySelector('button')?.focus({preventScroll:true});
+    }
+    document.addEventListener('click', event => {
+        if (actionButton && !actionButton.contains(event.target)) closeActions();
+    });
+    document.addEventListener('focusin', event => {
+        if (actionButton && !actionButton.contains(event.target) && !actionButton.nextElementSibling.contains(event.target)) closeActions();
+    });
+    window.addEventListener('resize', closeActions);
+    document.addEventListener('scroll', closeActions, true);
+    const searchBox = document.getElementById('searchInput');
+    let searchTimer;
+    function scheduleSearch() {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(handleSearch, 300);
+    }
+    searchBox.addEventListener('input', event => {
+        clearTimeout(searchTimer);
+        if (!event.isComposing) scheduleSearch();
+    });
+    searchBox.addEventListener('compositionend', scheduleSearch);
+    searchBox.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) handleSearch();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && actionButton) {
+            actionButton.focus();
+            closeActions();
+        }
+        if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+            !event.target.closest('input, textarea, select, [contenteditable]') &&
+            !document.querySelector('body > .fixed:not(.hidden):not(#sysToast)') && !inventoryScreenLocked()) {
+            event.preventDefault();
+            searchBox.focus();
+        }
+    });
+    function switchSection(button) {
+        if (button.getAttribute('aria-pressed') === 'true') return;
+        const first = document.querySelector('.tab-btn[data-section="' + button.dataset.section + '"]');
+        if (first) switchTab(button.dataset.lastTab || first.id.slice(4));
+    }
+    function switchTab(status, draft = null, verified = false) {
         const activeBtn = document.getElementById('tab_' + status);
-        if(activeBtn) activeBtn.classList.add('active');
+        if (!activeBtn) return;
+        clearTimeout(searchTimer);
+        closeActions();
+        const section = activeBtn.dataset.section;
+        document.querySelectorAll('.ws-head nav button').forEach(button => {
+            button.setAttribute('aria-pressed', String(button.dataset.section === section));
+            if (button.dataset.section === section) button.dataset.lastTab = status;
+        });
+        document.querySelectorAll('.tab-btn').forEach(button => {
+            button.hidden = button.dataset.section !== section;
+            button.classList.toggle('active', button === activeBtn);
+            button.setAttribute('aria-pressed', String(button === activeBtn));
+        });
+        searchBox.placeholder = '搜索编号、收货人、备注等';
+        document.getElementById('wsLock').hidden = true;
+        searchBox.setAttribute('aria-label', activeBtn.textContent + ' · ' + searchBox.placeholder);
+        document.getElementById('statsSummaryPanel').classList.add('hidden');
+        document.getElementById('statsSummaryPanel').replaceChildren();
+        document.getElementById('wsTotals').replaceChildren();
+        document.querySelector('.ws-scroll').scrollLeft = 0;
 
         currentTab = status;
-        if (isFinanceUnlocked) {
-            isFinanceUnlocked = false;
+        if (isFinanceUnlocked && !verified) {
             relockFinance().catch(()=>'');
         }
-        currentDateFilter = null;
-        userSelectedAll = false;
-        currentSearchTerm = '';
-        currentPage = 1;
-        document.getElementById('searchInput').value = '';
+        isFinanceUnlocked = verified;
+        currentDateFilter = draft?.date || null;
+        currentSearchTerm = draft?.query || '';
+        currentPage = draft?.page || 1;
+        searchBox.value = currentSearchTerm;
 
         if(document.getElementById('tableHead')) document.getElementById('tableHead').innerHTML = '';
         if(document.getElementById('batchActionPanel')) document.getElementById('batchActionPanel').classList.add('hidden');
 
-        loadData();
+        return loadData();
     }
 
     function handleSearch() {
+        clearTimeout(searchTimer);
         currentSearchTerm = document.getElementById('searchInput').value.trim().toLowerCase();
         currentPage = 1;
         loadData();
     }
 
+    function clearInventoryFilters() {
+        clearTimeout(searchTimer);
+        searchBox.value = currentSearchTerm = '';
+        setDateFilter(null);
+    }
+
     function setDateFilter(val) {
         currentDateFilter = val;
-        userSelectedAll = (val === null);
         currentPage = 1;
         loadData();
     }
@@ -1118,10 +1355,12 @@ if ($is_initial_admin) {
     let currentLockCallback = null;
     let currentLockFailCallback = null; // --- 新增：记录用户取消或验证失败的操作 ---
 
-    function verifyLock(callback, failCallback = null, forInventoryTransition = false) {
-        if(!forInventoryTransition && PERM_FINANCE === 0 && !['SOLD', 'REPAIR', 'REPAIR_DONE', 'PARTS_SOLD'].includes(currentTab)) {
+    function verifyLock(callback, failCallback = null) {
+        if(PERM_FINANCE === 0 && !['SOLD', 'REPAIR', 'REPAIR_DONE', 'PARTS_SOLD'].includes(currentTab)) {
             return alert('您没有查看财务数据的权限！');
         }
+        const draftNote = document.getElementById('draftVerifyNote');
+        if (draftNote) draftNote.hidden = true;
         currentLockCallback = callback;
         currentLockFailCallback = failCallback;
         document.getElementById('verify_lock_input').value = '';
@@ -1137,7 +1376,7 @@ if ($is_initial_admin) {
         const response = await apiFetch(input, init);
         if (response.status !== 403) return response;
         const result = await response.clone().json();
-        if (result.code !== 'FINANCIAL_LOCKED') return response;
+        if (PERM_FINANCE !== 1 || result.code !== 'FINANCIAL_LOCKED') return response;
         if (financialMutationInFlight) return response;
 
         // Authorize this operation, without enabling financial display or weakening permissions.
@@ -1168,7 +1407,7 @@ if ($is_initial_admin) {
             }, () => {
                 financialMutationInFlight = false;
                 resolve(response);
-            }, true);
+            });
         });
     }
     // End inventory mutation unlock/retry
@@ -1215,7 +1454,14 @@ if ($is_initial_admin) {
     function toggleFinanceLock() {
     if(isFinanceUnlocked) {
         isFinanceUnlocked = false;
+        document.getElementById('wsTotals').replaceChildren();
+        document.getElementById('statsSummaryPanel').replaceChildren();
+        document.getElementById('statsSummaryPanel').classList.add('hidden');
         relockFinance().catch(()=>'');
+        if (currentDateFilter) {
+            currentDateFilter = null;
+            currentPage = 1;
+        }
         loadData(); // 修复：立即重新拉取带星号掩码的数据
     } else {
         verifyLock(() => {
@@ -1227,147 +1473,84 @@ if ($is_initial_admin) {
 
     function renderSummaryPanels() {
         const panel = document.getElementById('statsSummaryPanel');
-        let isTabLocked = (LOCK_TABS[currentTab] === 1 && !isFinanceUnlocked);
-        let showF = (PERM_FINANCE === 1) && !isTabLocked;
+        const totals = document.getElementById('wsTotals');
+        const lock = document.getElementById('wsLock');
+        const history = ['SOLD','REPAIR','REPAIR_DONE','PARTS_SOLD'].includes(currentTab);
+        const locked = LOCK_TABS[currentTab] === 1 && !isFinanceUnlocked;
+        const showFinance = PERM_FINANCE === 1 && !locked;
+        lock.hidden = LOCK_TABS[currentTab] !== 1 || (!history && !PERM_FINANCE);
+        lock.innerHTML = locked ? '<svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-lock"/></svg>' + (history ? '解锁看板' : '解锁成本') : '<svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-unlock"/></svg>重新锁定';
+        lock.title = !locked ? '重新锁定' : history ? '验证保险箱密码，查看历史月份看板' : '验证保险箱密码，查看采购成本';
+        panel.replaceChildren();
+        panel.classList.add('hidden');
+        totals.replaceChildren();
+        if (!summaryData || (!summaryData.total_count && !currentDateFilter)) return;
 
-        if (['SOLD', 'REPAIR', 'REPAIR_DONE', 'PARTS_SOLD'].includes(currentTab)) {
-            if (isTabLocked) {
-                panel.classList.remove('hidden');
-                panel.innerHTML = `
-                    <div class="flex justify-end items-center bg-[#FDE8E8] border border-[#F8B4B4] p-2 rounded w-full">
-                        <button onclick="toggleFinanceLock()" class="bg-[#8B0000] hover:bg-[#600000] text-white font-bold py-1 px-4 text-[13px] rounded transition-all shadow-sm flex items-center gap-2">🔒 验证密码解锁历史月份看板</button>
-                    </div>`;
-            } else {
-                if (!summaryData || summaryData.total_count === 0) {
-                    panel.classList.add('hidden');
-                    return;
-                }
-                panel.classList.remove('hidden');
+        if (!showFinance) {
+            totals.textContent = '运费合计 ¥ ' + fmtMoney(summaryData.tf);
+        } else if (!history) {
+            const total = Number(summaryData.tc) + Number(summaryData.tf);
+            totals.innerHTML = `<span>全仓采购 ¥ ${fmtMoney(summaryData.tc)}</span>
+                <span>运费 ¥ ${fmtMoney(summaryData.tf)}</span>
+                <span>含运费合计 <b>¥ ${fmtMoney(total)}</b></span>`;
+        }
+        if (history && locked && currentDateFilter) {
+            const clear = document.createElement('button');
+            clear.textContent = currentDateFilter + ' ×';
+            clear.setAttribute('aria-label', '取消时间筛选 ' + currentDateFilter);
+            clear.onclick = () => setDateFilter(null);
+            totals.append(clear);
+        }
+        if (!history || locked) return;
 
-                const bC = (l, c, p, iT=false) => {
-                    const isA = (currentDateFilter === l) || (iT && !currentDateFilter);
-                    const baseClass = "min-w-[150px] flex-none p-3 rounded-xl border transition-all duration-300 cursor-pointer relative overflow-hidden group ";
-                    let activeClass = iT ? (isA ? "bg-slate-800 border-slate-800 text-white shadow-md ring-2 ring-slate-800/20 ring-offset-1" : "bg-white border-slate-200 hover:border-slate-400 hover:shadow-sm")
-                                         : (isA ? "bg-red-50 border-red-200 shadow-sm ring-1 ring-red-500/30" : "bg-white border-slate-100 hover:border-red-200 hover:shadow-sm hover:bg-red-50/30");
-
-                    if (PERM_FINANCE === 0) {
-                        const titleCol = iT ? (isA ? 'text-slate-300' : 'text-slate-500') : (isA ? 'text-red-800' : 'text-slate-500');
-                        const badgeCol = isA ? (iT ? 'bg-white/20 text-white' : 'bg-red-100 text-red-800') : 'bg-slate-100 text-slate-600';
-                        return `
-                        <div onclick="setDateFilter(${iT ? 'null' : `'${l}'`})" class="${baseClass} ${activeClass}">
-                            <div class="flex justify-between items-center mb-1.5">
-                                <span class="text-xs font-bold ${titleCol}">${iT ? '📊 历史总计' : '📅 ' + l}</span>
-                                <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md ${badgeCol}">📦 ${c} 项</span>
-                            </div>
-                            <div class="text-sm font-black opacity-80 mt-2">${iT ? '点击查看全部' : '点击过滤本月'}</div>
-                        </div>`;
-                    } else {
-                        const pC = p > 0 ? (isA && iT ? 'text-red-300' : 'text-red-600') : (p < 0 ? (isA && iT ? 'text-emerald-300' : 'text-emerald-500') : (isA && iT ? 'text-slate-300' : 'text-slate-400'));
-                        const titleCol = iT ? (isA ? 'text-slate-300' : 'text-slate-500') : (isA ? 'text-red-800' : 'text-slate-500');
-                        const badgeCol = isA ? (iT ? 'bg-white/20 text-white' : 'bg-red-100 text-red-800') : 'bg-slate-100 text-slate-600 group-hover:bg-red-100 group-hover:text-red-800 transition-colors';
-                        return `
-                        <div onclick="setDateFilter(${iT ? 'null' : `'${l}'`})" class="${baseClass} ${activeClass}">
-                            <div class="flex justify-between items-center mb-1">
-                                <span class="text-[11px] font-bold ${titleCol} tracking-wider">${iT ? 'TOTAL' : l}</span>
-                                <span class="text-[10px] font-black px-1.5 py-0.5 rounded flex items-center gap-1 ${badgeCol}"><span>📦</span>${c}</span>
-                            </div>
-                            <div class="text-[17px] font-black ${pC} truncate mt-1 tracking-tight">${fmtMoney(p)}</div>
-                        </div>`;
-                    }
-                };
-
-                let yH = '', mH = '';
-                let hasYears = false, hasMonths = false;
-                Object.keys(summaryData.years).sort().reverse().forEach(y => {
-                    if (summaryData.years[y].count === 0) return;
-                    yH += bC(y, summaryData.years[y].count, summaryData.years[y].profit);
-                    hasYears = true;
-                });
-                Object.keys(summaryData.months).sort().reverse().forEach(m => {
-                    if (summaryData.months[m].count === 0) return;
-                    mH += bC(m, summaryData.months[m].count, summaryData.months[m].profit);
-                    hasMonths = true;
-                });
-
-                let title = PERM_FINANCE === 0 ? "历史销量看板" : "历史销量与利润看板";
-                let lockBtnHtml = LOCK_TABS[currentTab] === 1 ? `<button onclick="toggleFinanceLock()" class="text-[11px] font-bold text-slate-500 hover:text-red-600 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm transition-all flex items-center gap-1">🔒 重新锁定</button>` : '';
-                let divider = `<div class="w-[1px] bg-slate-200 mx-1 shrink-0 rounded-full my-2"></div>`;
-
-                panel.innerHTML = `
-                    <div class="flex justify-between items-center mb-2.5 px-1">
-                        <h2 class="text-[13px] font-black text-slate-800 flex items-center gap-2">
-                            📈 ${title} <span class="text-[11px] font-medium text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200/50">横向滑动 • 点击卡片过滤</span>
-                        </h2>
-                        ${lockBtnHtml}
-                    </div>
-                    <div class="flex gap-3 overflow-x-auto hide-scrollbar pb-1.5 pt-0.5 px-1 -mx-1 snap-x">
-                        ${bC('全部', summaryData.total_count, summaryData.tp, true)}
-                        ${hasYears ? divider + yH : ''}
-                        ${hasMonths ? divider + mH : ''}
-                    </div>`;
+        const periods = document.createElement('div');
+        periods.className = 'periods';
+        periods.setAttribute('aria-label', '按年份或月份筛选');
+        function period(label, count, profit, filterable = true) {
+            const button = document.createElement(filterable ? 'button' : 'div');
+            if (filterable) {
+                button.setAttribute('aria-pressed', String(currentDateFilter === label));
+                button.addEventListener('click', () => setDateFilter(label));
             }
-        } else {
-            if (!summaryData || summaryData.total_count === 0) {
-                panel.classList.add('hidden');
-                return;
+            const title = document.createElement('span');
+            title.textContent = label || '全部时间';
+            const quantity = document.createElement('span');
+            quantity.textContent = count + ' 件';
+            button.append(title, quantity);
+            if (showFinance) {
+                const value = document.createElement('strong');
+                value.textContent = '利润 ¥ ' + fmtMoney(profit);
+                value.className = profit < 0 ? 'text-emerald-700' : profit > 0 ? 'text-red-700' : '';
+                button.append(value);
             }
-            if (PERM_FINANCE === 0) {
-                panel.classList.add('hidden');
-            } else {
-                panel.classList.remove('hidden');
-                if (isTabLocked) {
-                    panel.innerHTML = `
-                        <div class="flex justify-end items-center bg-[#FDE8E8] border border-[#F8B4B4] p-2 rounded w-full">
-                            <button onclick="toggleFinanceLock()" class="bg-[#8B0000] hover:bg-[#600000] text-white font-bold py-1 px-4 text-[13px] rounded transition-all shadow-sm flex items-center gap-2">🔒 验证密码解锁【成本统计】</button>
-                        </div>`;
-                } else {
-                    const tco = summaryData.tc + summaryData.tf;
-                    let lockBtnHtml = LOCK_TABS[currentTab] === 1 ? `<button onclick="toggleFinanceLock()" class="text-[11px] font-bold text-slate-500 hover:text-red-600 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm transition-all flex items-center gap-1">🔒 重新锁定</button>` : '';
-
-                    panel.innerHTML = `
-                    <div class="flex justify-between items-center mb-2.5 px-1">
-                        <h2 class="text-[13px] font-black text-slate-800 flex items-center gap-2">
-                            📊 全库成本统计 <span class="text-[11px] font-medium text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200/50">当前页面实时汇总</span>
-                        </h2>
-                        ${lockBtnHtml}
-                    </div>
-                    <div class="flex gap-3 overflow-x-auto hide-scrollbar pb-1.5 pt-0.5 px-1">
-                        <div class="min-w-[150px] flex-none p-3 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-slate-300 transition-all group">
-                            <div class="flex justify-between items-center mb-1">
-                                <span class="text-[11px] font-bold text-slate-500 tracking-wider">总采购成本</span>
-                                <span class="text-[12px] opacity-80">📦</span>
-                            </div>
-                            <div class="text-[17px] font-black text-slate-800 tracking-tight mt-1">${fmtMoney(summaryData.tc)}</div>
-                        </div>
-
-                        <div class="min-w-[150px] flex-none p-3 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-slate-300 transition-all group">
-                            <div class="flex justify-between items-center mb-1">
-                                <span class="text-[11px] font-bold text-slate-500 tracking-wider">总运费</span>
-                                <span class="text-[12px] opacity-80">✈️</span>
-                            </div>
-                            <div class="text-[17px] font-black text-slate-800 tracking-tight mt-1">${fmtMoney(summaryData.tf)}</div>
-                        </div>
-
-                        <div class="min-w-[150px] flex-none p-3 rounded-xl border border-slate-800 bg-slate-800 shadow-md ring-2 ring-slate-800/20 ring-offset-1">
-                            <div class="flex justify-between items-center mb-1">
-                                <span class="text-[11px] font-bold text-slate-300 tracking-wider">沉没总金额</span>
-                                <span class="text-[12px] opacity-90">💰</span>
-                            </div>
-                            <div class="text-[17px] font-black text-white tracking-tight mt-1">${fmtMoney(tco)}</div>
-                        </div>
-                    </div>`;
-                }
+            periods.append(button);
+        }
+        period(null, summaryData.total_count, summaryData.tp);
+        for (const values of [summaryData.years, summaryData.months]) {
+            for (const key of Object.keys(values || {}).sort().reverse()) {
+                if (values[key].count && !key.startsWith('历史未知')) period(key, values[key].count, values[key].profit);
             }
         }
+        // Both year and month aggregates include the same records without a date.
+        const undated = summaryData.months?.['历史未知月'];
+        if (undated?.count) period('日期未记录', undated.count, undated.profit, false);
+        panel.append(periods);
+        panel.classList.remove('hidden');
+        const chosen = periods.querySelector('[aria-pressed=true]');
+        if (chosen) periods.scrollLeft = chosen.offsetLeft - periods.clientWidth / 2 + chosen.clientWidth / 2;
     }
 
     async function loadData() {
         if(currentTab === 'NONE') return;
         const generation = ++inventoryLoadGeneration;
         inventoryManualLoading = true;
+        inventoryListReady = false;
         let viewKey = inventoryViewKey();
         lastKnownUpdate = null;
         const tb = document.getElementById('tableBody');
+        document.getElementById('wsCount').innerHTML = '';
+        document.getElementById('batchActionPanel')?.classList.add('hidden');
+        document.getElementById('paginationPanel').classList.add('hidden');
         tb.innerHTML = '<tr><td colspan="14" class="text-center py-16 text-slate-400 font-medium">正在与服务器同步检索...</td></tr>';
 
         try {
@@ -1401,6 +1584,7 @@ if ($is_initial_admin) {
                 if (applyFinancialRevocation(j)) viewKey = inventoryViewKey();
                 if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || inventoryScreenLocked()) return;
                 currentData = j.data;
+                inventoryListReady = true;
                 totalFilteredItems = parseInt(j.total);
                 summaryData = j.summary;
                 renderSummaryPanels();
@@ -1428,27 +1612,25 @@ if ($is_initial_admin) {
         let isSoldView = ['SOLD', 'PARTS_SOLD', 'REPAIR_DONE'].includes(currentTab);
         let isPartsView = ['PARTS', 'PARTS_SOLD'].includes(currentTab);
 
+        const dateLabel = inventoryDateLabel(currentTab);
         let ht = `<tr>`;
         if(PERM_EDIT === 1 || PERM_DELETE === 1) {
-            ht += `<th class="px-3 py-2.5 w-10 text-center"><input type="checkbox" id="selectAllCheckbox" onchange="toggleAllCheckboxes()" class="custom-checkbox"></th>`;
+            ht += `<th class="px-3 py-2.5 w-10 text-center"><input type="checkbox" aria-label="全选当前页" id="selectAllCheckbox" onchange="toggleAllCheckboxes()" class="custom-checkbox"></th>`;
         }
 
         ht += `<th class="px-3 py-2.5 text-center whitespace-nowrap font-bold">序号</th>
-               <th class="px-3 py-2.5 text-center whitespace-nowrap font-bold">入库日期</th>
+               <th class="px-3 py-2.5 text-center whitespace-nowrap font-bold">${dateLabel}</th>
                <th class="px-3 py-2.5 text-center whitespace-nowrap font-bold">批次</th>
-               <th class="px-3 py-2.5 whitespace-nowrap font-bold">编号/型号</th>
-               <th class="px-3 py-2.5 whitespace-nowrap font-bold">配置/规格</th>`;
+               <th class="px-3 py-2.5 whitespace-nowrap font-bold">编号 / 型号</th>
+               <th class="px-3 py-2.5 whitespace-nowrap font-bold">配置 / 规格</th>`;
 
         if(isPartsView) {
             ht += `<th class="px-3 py-2.5 text-center whitespace-nowrap font-bold text-indigo-700">数量</th>`;
         }
 
-        if(showF) {
-            let costLabel = isPartsView ? "单件成本(¥)" : "成本(¥)";
-            let freightLabel = isPartsView ? "单件运费(¥)" : "运费(¥)";
-            ht += `<th class="px-5 py-2.5 text-right whitespace-nowrap font-bold">${costLabel}</th>
-                   <th class="px-5 py-2.5 text-right whitespace-nowrap font-bold pr-6">${freightLabel}</th>`;
-        }
+        const unitLabel = isPartsView ? "单件" : "";
+        if (showF) ht += `<th class="text-right whitespace-nowrap">${unitLabel}成本(¥)</th>`;
+        ht += `<th class="text-right whitespace-nowrap">${unitLabel}运费(¥)</th>`;
 
         let collectedLabel = isPartsView ? "单件收款(¥)" : "收款(¥)";
         ht += `<th class="px-3 py-2.5 whitespace-nowrap font-bold">收货人</th>
@@ -1466,9 +1648,37 @@ if ($is_initial_admin) {
         ht += `</tr>`;
         hd.innerHTML = ht;
 
+        closeActions();
         const ti = totalFilteredItems;
+        const recentSales = isTabLocked && ['SOLD','PARTS_SOLD'].includes(currentTab);
+        const range = recentSales ? '近 30 天 · ' : '';
+        document.getElementById('wsCount').textContent = range + (currentSearchTerm ? '匹配到 ' : '共 ') + ti + ' 条记录';
         if (ti === 0) {
-            tb.innerHTML = '<tr><td colspan="14" class="text-center py-16 text-slate-400 font-medium">没有找到匹配的记录</td></tr>';
+            const label = document.getElementById('tab_' + currentTab).textContent;
+            const filtered = currentSearchTerm || currentDateFilter;
+            const title = filtered ? '没有找到匹配的记录' : label + (recentSales ? '近 30 天暂无记录' : '暂无记录');
+            const hint = filtered ? '请检查关键词，或清除筛选后查看当前列表。' :
+                [PERM_ADD && '新增记录', PERM_IMPORT && '从 Excel 批量导入'].filter(Boolean).join('，或');
+            const action = filtered ? '<button onclick="clearInventoryFilters()">清除筛选</button>' :
+                (PERM_IMPORT ? '<button onclick="document.getElementById(&quot;excelUpload&quot;).click()">批量导入</button>' : '');
+            tb.innerHTML = `<tr><td colspan="14" class="text-center"><div class="ws-empty">
+                <svg viewBox="0 0 180 128" aria-hidden="true" stroke-width="1.4">
+                <ellipse cx="90" cy="107" rx="71" ry="9" stroke="none" fill="#f1f5f9"/>
+                <g stroke="#94a3b8"><path d="M37 51 88 30 143 49 90 72Z" fill="#cbd5e1"/><path d="M88 30 143 49 90 72Z" fill="#e2e8f0"/>
+                <path d="M37 51 90 72V116L37 94Z" fill="#f8fafc"/><path d="M90 72 143 49V93L90 116Z" fill="var(--ws-line)"/>
+                <path d="m37 51-15-17 52-20 14 16ZM88 30l17-16 53 18-15 17Z" fill="white"/>
+                <path d="m37 51-17 15 52 23 18-17 18 16 52-23-17-16-53 23Z" fill="white"/>
+                <path d="m47 87 14 6m-14-1 9 4" stroke-width="2"/>
+                </g>
+                <path d="m115 88 17-7v11l-17 7Z" fill="var(--ws-red)" stroke="none"/>
+                <path d="M65 53C37 20 106 2 100 23c-6 16-28-8 11-16" stroke="var(--ws-red)" stroke-dasharray="3 5"/>
+                <g stroke="#94a3b8"><path d="M14 45h8m-4-4v8m131 34h10m-5-5v10"/></g><circle cx="140" cy="13" r="2.5" fill="var(--ws-red)" stroke="none"/>
+                </svg>
+                <h2>${escapeHTML(title)}</h2>
+                ${hint ? '<p>' + (filtered ? hint : '可以' + hint + '。') + '</p>' : ''}
+                ${action}
+            </div></td></tr>`;
+            document.getElementById('batchActionPanel')?.classList.add('hidden');
             pg.classList.add('hidden');
             return;
         }
@@ -1488,36 +1698,28 @@ if ($is_initial_admin) {
             const rowBg = i % 2 === 0 ? 'bg-white' : 'even:bg-slate-50/40';
 
             let fb = '';
-            if (fi && PERM_EDIT === 1) {
+            if (fi && PERM_EDIT === 1 && document.getElementById('tab_' + fi.next)) {
                 if (r.status === 'PARTS') {
-                    fb = `<button onclick="openDispatchModalById(${r.id})" class="text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded hover:bg-indigo-600 hover:text-white transition-all whitespace-nowrap shadow-sm">🛒 拆分出库</button>`;
-                } else if (r.status === 'CN_WH' && fi.next === 'SOLD') {
-                    const hr = r.receiver && String(r.receiver).trim() !== '';
-                    const hc = parseFloat(r.collected_amount) > 0;
-                    if (!hr || !hc) {
-                        fb = `<button onclick="alert('拦截提示：发往已售必须填写收货人和收款金额！')" class="text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 px-1.5 py-0.5 rounded whitespace-nowrap">缺资料</button>`;
-                    } else {
-                        fb = `<button onclick="updateStatus(${r.id}, '${fi.next}')" class="text-xs font-bold bg-${fi.color}-50 text-${fi.color}-700 border border-${fi.color}-200 px-1.5 py-0.5 rounded hover:bg-${fi.color}-600 hover:text-white transition-all whitespace-nowrap shadow-sm">${fi.icon} ${fi.nextLabel}</button>`;
-                    }
-                } else if ((r.status === 'SOLD' && fi.next === 'CN_WH') || (r.status === 'PARTS_SOLD' && fi.next === 'PARTS')) {
-                    fb = `<button onclick="sysConfirm('确定整体退回吗？').then(res => { if(res) updateStatus(${r.id}, '${fi.next}') })" class="text-xs font-bold bg-${fi.color}-50 text-${fi.color}-700 border border-${fi.color}-200 px-1.5 py-0.5 rounded hover:bg-${fi.color}-600 hover:text-white transition-all whitespace-nowrap shadow-sm">${fi.icon} 退回</button>`;
+                    fb = `<button onclick="openDispatchModalById(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>拆分出库</button>`;
+                } else if (r.status === 'CN_WH' && (!String(r.receiver || '').trim() || !(Number(r.collected_amount) > 0))) {
+                    fb = `<button onclick="alert('请先填写收货人和有效收款金额。')"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>已售资料不全</button>`;
+                } else if (['SOLD','PARTS_SOLD'].includes(r.status)) {
+                    fb = `<button onclick="sysConfirm('确定整体退回吗？').then(ok => { if (ok) updateStatus(${r.id}, '${fi.next}') })"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-back"/></svg>${fi.nextLabel}</button>`;
                 } else {
-                    fb = `<button onclick="updateStatus(${r.id}, '${fi.next}')" class="text-xs font-bold bg-${fi.color}-50 text-${fi.color}-700 border border-${fi.color}-200 px-1.5 py-0.5 rounded hover:bg-${fi.color}-600 hover:text-white transition-all whitespace-nowrap shadow-sm">${fi.icon} ${fi.nextLabel}</button>`;
+                    fb = `<button onclick="updateStatus(${r.id}, '${fi.next}')"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>${fi.nextLabel}</button>`;
                 }
             }
 
             let qtyHtml = isPartsView ? `<td class="px-3 py-2 text-center font-black text-indigo-700 whitespace-nowrap">${qty}</td>` : '';
 
-            let uc = isPartsView ? (qty > 0 ? (parseFloat(r.cost_rmb) / qty) : 0) : parseFloat(r.cost_rmb);
-            let uf = isPartsView ? (qty > 0 ? (parseFloat(r.freight) / qty) : 0) : parseFloat(r.freight);
-            let ucol = isPartsView ? (qty > 0 ? (parseFloat(r.collected_amount) / qty) : 0) : parseFloat(r.collected_amount);
+            const divisor = isPartsView ? qty : 1;
+            const uc = showF ? inventoryScaledAmount(r.cost_rmb, divisor) : 0;
+            const uf = inventoryScaledAmount(r.freight, divisor);
+            const ucol = inventoryScaledAmount(r.collected_amount, divisor);
 
-            let fc = '';
-            if (showF) {
-                fc = `<td class="px-5 py-2 text-right font-medium text-slate-600 whitespace-nowrap">${fmtMoney(uc.toFixed(2))}</td>
-                      <td class="px-5 py-2 text-right font-medium text-slate-500 whitespace-nowrap pr-6">${fmtMoney(uf.toFixed(2))}</td>`;
-            }
-            let ca = `<td class="px-5 py-2 text-right font-bold text-slate-800 whitespace-nowrap">${fmtMoney(ucol.toFixed(2))}</td>`;
+            let fc = showF ? `<td class="text-right text-slate-600 whitespace-nowrap">${fmtMoney(uc)}</td>` : '';
+            fc += `<td class="text-right text-slate-500 whitespace-nowrap">${fmtMoney(uf)}</td>`;
+            let ca = `<td class="px-5 py-2 text-right font-bold text-slate-800 whitespace-nowrap">${fmtMoney(ucol)}</td>`;
 
             let pco = '';
             if (showF) {
@@ -1533,22 +1735,24 @@ if ($is_initial_admin) {
 
             let ac = '';
             if (PERM_EDIT === 1 || PERM_DELETE === 1) {
-                let eb = PERM_EDIT === 1 ? `<button onclick="editItemById(${r.id})" class="text-xs font-bold text-[#8B0000] hover:underline px-1 transition-colors">编辑</button>` : '';
-                let db = PERM_DELETE === 1 ? `<button onclick="deleteItem(${r.id})" class="text-xs font-bold text-slate-400 hover:text-red-600 hover:underline px-1 transition-colors">删除</button>` : '';
-                ac = `<td class="px-3 py-2 align-middle text-center"><div class="flex flex-row items-center justify-center gap-1.5">${fb}${eb}${db}</div></td>`;
+                const edit = PERM_EDIT ? `<button onclick="editItemById(${r.id})">编辑</button>` : '';
+                const remove = PERM_DELETE ? `<button class="ws-delete" onclick="deleteItem(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-trash"/></svg>删除</button>` : '';
+                const more = fb || remove ? `<button onclick="toggleActions(this)" aria-label="第 ${sl} 条记录的更多操作" aria-expanded="false"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12a1 1 0 1 1 2 0 1 1 0 1 1-2 0M11 12a1 1 0 1 1 2 0 1 1 0 1 1-2 0M18 12a1 1 0 1 1 2 0 1 1 0 1 1-2 0"/></svg></button>
+                    <div class="ws-menu" hidden>${fb}${remove}</div>` : '';
+                ac = `<td class="ws-operation"><div class="ws-row">${edit}${more}</div></td>`;
             }
 
             let cb = '';
             if (PERM_EDIT === 1 || PERM_DELETE === 1) {
-                cb = `<td class="px-3 py-2 text-center"><input type="checkbox" class="row-checkbox custom-checkbox" value="${r.id}" onchange="checkSelection()"></td>`;
+                cb = `<td class="px-3 py-2 text-center"><input type="checkbox" aria-label="选择第 ${sl} 条记录" class="row-checkbox custom-checkbox" value="${r.id}" onchange="checkSelection()"></td>`;
             }
 
             h += `<tr class="${rowBg} hover:bg-[#FDE8E8] transition-colors duration-200 border-b border-slate-100 select-text">
                 ${cb}
-                <td class="px-3 py-2 text-center text-slate-400 whitespace-nowrap font-medium">${sl}</td>
-                <td class="px-3 py-2 text-center text-slate-600 whitespace-nowrap">${escapeHTML(r.status_date)||'-'}</td>
+                <td class="ws-index text-center text-slate-500"><span>${sl}</span><button class="ws-details" aria-label="展开或收起第 ${sl} 条记录" aria-expanded="false" onclick="this.setAttribute('aria-expanded',String(this.getAttribute('aria-expanded')!=='true'))"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></td>
+                <td class="ws-date text-center text-slate-600 whitespace-nowrap">${escapeHTML(r.status_date)||'-'}</td>
                 <td class="px-3 py-2 text-center text-slate-600 whitespace-nowrap">${escapeHTML(r.batch_no)||'-'}</td>
-                <td class="px-3 py-2 text-slate-800 font-bold whitespace-nowrap">${escapeHTML(r.service_no)}</td>
+                <td class="ws-code font-semibold whitespace-nowrap">${escapeHTML(r.service_no)}</td>
                 <td class="px-3 py-2 text-slate-600 break-words max-w-[180px]">${escapeHTML(r.config_desc)||'-'}</td>
                 ${qtyHtml}
                 ${fc}
@@ -1561,6 +1765,18 @@ if ($is_initial_admin) {
         });
 
         tb.innerHTML = h;
+        const headings = Array.from(hd.rows[0].cells, cell => cell.textContent);
+        for (const row of tb.rows) {
+            for (const cell of row.cells) {
+                const label = headings[cell.cellIndex];
+                if (label && !cell.matches('.ws-date,.ws-code,.ws-index,.ws-operation')) {
+                    cell.dataset.label = label;
+                    if (/总利润|沉没总成本/.test(label) || (!showF && label.includes('收款'))) {
+                        cell.classList.add('ws-value');
+                    }
+                }
+            }
+        }
 
         if (selectedIdsToRestore.length > 0) {
             document.querySelectorAll('.row-checkbox').forEach(cb => {
@@ -1600,7 +1816,10 @@ if ($is_initial_admin) {
         b.forEach(x => { if(x.checked) c++; });
 
         const sa = document.getElementById('selectAllCheckbox');
-        if(sa) sa.checked = (c > 0 && c === b.length);
+        if(sa) {
+            sa.checked = c > 0 && c === b.length;
+            sa.indeterminate = c > 0 && c < b.length;
+        }
 
         const p = document.getElementById('batchActionPanel');
         if (c > 0) {
@@ -1608,8 +1827,8 @@ if ($is_initial_admin) {
             document.getElementById('selectedCount').innerText = c;
             const m = document.getElementById('batchMoveBtn');
             if (m) {
-                if (statusFlow[currentTab] && currentTab !== 'PARTS') {
-                    m.innerHTML = `⚡ 批量移至 [${statusFlow[currentTab].nextLabel}]`;
+                if (statusFlow[currentTab] && currentTab !== 'PARTS' && document.getElementById('tab_' + statusFlow[currentTab].next)) {
+                    m.innerHTML = `批量${statusFlow[currentTab].nextLabel}`;
                     m.classList.remove('hidden');
                 } else {
                     m.classList.add('hidden');
@@ -1637,21 +1856,20 @@ if ($is_initial_admin) {
             document.getElementById('batch_cost_container').classList.toggle('hidden', !sF);
             document.getElementById('chk_batch_cost').disabled = !sF;
             document.getElementById('batch_cost').disabled = true;
-            document.getElementById('batch_freight_container').classList.toggle('hidden', !sF);
-            document.getElementById('chk_batch_freight').disabled = !sF;
-            document.getElementById('batch_freight').disabled = true;
         }
 
+        document.getElementById('batch_freight').disabled = true;
         document.getElementById('batch_receiver').disabled = true;
         document.getElementById('batch_remarks').disabled = true;
         document.getElementById('batch_collected_amount').disabled = true;
         document.getElementById('batchEditModal').classList.remove('hidden');
-        setTimeout(() => document.getElementById('batchEditContent').classList.add('modal-enter-active'), 10);
+        setTimeout(() => document.getElementById('batchEditContent')?.classList.add('modal-enter-active'), 10);
     }
 
     function closeBatchEditModal() {
+        window.inventoryDrafts?.close('batchEditForm');
         document.getElementById('batchEditContent').classList.remove('modal-enter-active');
-        setTimeout(() => document.getElementById('batchEditModal').classList.add('hidden'), 200);
+        setTimeout(() => document.getElementById('batchEditModal')?.classList.add('hidden'), 200);
     }
 
     async function submitBatchEdit(e) {
@@ -1720,12 +1938,7 @@ if ($is_initial_admin) {
         fd.append('versions', versionMapFor(ids));
         fd.append('status', ns);
 
-        const response = await submitInventoryMutation(INVENTORY_API_URL, {method: 'POST', body: fd});
-        const result = await response.json();
-        if (result.status !== 'success') return alert(result.message || '批量流转失败，请刷新后重试。');
-        const sa = document.getElementById('selectAllCheckbox');
-        if(sa) sa.checked = false;
-        loadData();
+        await submitStatusChange(fd);
     }
 
     async function executeBatchDelete(autoReload = true, skipConfirm = false) {
@@ -1735,7 +1948,7 @@ if ($is_initial_admin) {
         if(ids.length === 0) return;
 
         if (!skipConfirm) {
-            if (!(await sysConfirm(`⚠️ 危险警告：确定要彻底删除选中的 ${ids.length} 项吗？不可恢复！`))) return;
+            if (!(await sysConfirm(`确认从库存中删除选中的 ${ids.length} 条记录？`))) return;
         }
 
         const fd = new FormData();
@@ -1774,15 +1987,23 @@ if ($is_initial_admin) {
         fd.append('id', id);
         fd.append('row_version', rowVersionFor(id));
         fd.append('status', ns);
-        const response = await submitInventoryMutation(INVENTORY_API_URL, {method: 'POST', body: fd});
-        const result = await response.json();
-        if (result.status !== 'success') return alert(result.message || '流转失败，请刷新后重试。');
-        loadData();
+        await submitStatusChange(fd);
+    }
+
+    async function submitStatusChange(fd) {
+        try {
+            const response = await apiFetch(INVENTORY_API_URL, {method: 'POST', body: fd});
+            const result = await response.json();
+            if (result.status !== 'success') return alert(result.message || '流转失败，请刷新后重试。');
+            loadData();
+        } catch {
+            alert('未能确认流转结果，请刷新核对后再操作。');
+        }
     }
 
     async function deleteItem(id, autoReload = true, skipConfirm = false) {
         if (!skipConfirm) {
-            if(!(await sysConfirm("确定要彻底删除这条记录吗？该操作不可恢复！"))) return;
+            if(!(await sysConfirm("确认从库存中删除这条记录？"))) return;
         }
 
         const fd = new FormData();
@@ -1824,17 +2045,26 @@ if ($is_initial_admin) {
         if(document.getElementById('modal_collected_total')) document.getElementById('modal_collected_total').innerText = '总收款计: ¥' + collected.toFixed(2);
     }
 
+    // Match split_inventory_money: round once in cents, even when a unit is half a cent.
+    function inventoryScaledAmount(total, fromQuantity, toQuantity = 1) {
+        const cents = Math.round(Number(total) * 100);
+        // Divide before multiplying to keep the intermediate values within safe integer range.
+        const whole = Math.floor(cents / fromQuantity);
+        const share = Math.round((cents % fromQuantity) * toQuantity / fromQuantity);
+        return (whole * toQuantity + share) / 100;
+    }
+
     function inventoryTotalFromUnit(input, quantity, previousTotal, previousQuantity) {
         const unit = parseFloat(input);
         const total = Number(previousTotal);
         if (Number.isFinite(total) && previousQuantity > 0) {
-            const displayedUnit = Number((total / previousQuantity).toFixed(2));
+            const displayedUnit = inventoryScaledAmount(total, previousQuantity);
             // An untouched rounded display value must not replace the exact total.
             if (displayedUnit === 0 ? input === '' : unit === displayedUnit) {
-                return total * (quantity / previousQuantity);
+                return inventoryScaledAmount(total, previousQuantity, quantity);
             }
         }
-        return (unit || 0) * quantity;
+        return inventoryScaledAmount(unit || 0, 1, quantity);
     }
 
     function setInventoryStatusOptions(status) {
@@ -1872,14 +2102,13 @@ if ($is_initial_admin) {
         if (document.getElementById('modal_cost_container')) {
             document.getElementById('modal_cost_container').classList.toggle('hidden', !sF);
             document.getElementById('form_unit_cost').disabled = !sF;
-            document.getElementById('modal_freight_container').classList.toggle('hidden', !sF);
-            document.getElementById('form_unit_freight').disabled = !sF;
         }
 
         toggleModalFields();
         document.getElementById('modalTitle').innerText = '新增记录';
         document.getElementById('itemModal').classList.remove('hidden');
         setTimeout(() => {
+            if (!document.getElementById('modalContent')) return;
             document.getElementById('modalContent').classList.add('modal-enter-active');
             document.getElementById('form_service_no').focus();
         }, 10);
@@ -1915,32 +2144,32 @@ if ($is_initial_admin) {
         if (document.getElementById('modal_cost_container')) {
             document.getElementById('modal_cost_container').classList.toggle('hidden', !sF);
             document.getElementById('form_unit_cost').disabled = !sF;
-            document.getElementById('modal_freight_container').classList.toggle('hidden', !sF);
-            document.getElementById('form_unit_freight').disabled = !sF;
 
             if (sF) {
-                let c_val = (row.cost_rmb / qty).toFixed(2).replace(/\.00$/, '');
-                let f_val = (row.freight / qty).toFixed(2).replace(/\.00$/, '');
+                let c_val = inventoryScaledAmount(row.cost_rmb, qty).toFixed(2).replace(/\.00$/, '');
                 document.getElementById('form_unit_cost').value = (c_val === '0') ? '' : c_val;
-                document.getElementById('form_unit_freight').value = (f_val === '0') ? '' : f_val;
             }
         }
 
+        const freight = inventoryScaledAmount(row.freight, qty).toFixed(2).replace(/\.00$/, '');
+        document.getElementById('form_unit_freight').value = freight === '0' ? '' : freight;
         document.getElementById('form_receiver').value = row.receiver;
-        let a_val = (row.collected_amount / qty).toFixed(2).replace(/\.00$/, '');
+        let a_val = inventoryScaledAmount(row.collected_amount, qty).toFixed(2).replace(/\.00$/, '');
         document.getElementById('form_unit_collected').value = (a_val === '0') ? '' : a_val;
 
         toggleModalFields();
         document.getElementById('itemModal').classList.remove('hidden');
         setTimeout(() => {
+            if (!document.getElementById('modalContent')) return;
             document.getElementById('modalContent').classList.add('modal-enter-active');
             document.getElementById('form_service_no').focus();
         }, 10);
     }
 
     function closeModal() {
+        window.inventoryDrafts?.close('itemForm');
         document.getElementById('modalContent').classList.remove('modal-enter-active');
-        setTimeout(() => document.getElementById('itemModal').classList.add('hidden'), 200);
+        setTimeout(() => document.getElementById('itemModal')?.classList.add('hidden'), 200);
     }
 
     async function saveItem(e) {
@@ -1952,9 +2181,8 @@ if ($is_initial_admin) {
         try {
             const fd = new FormData(document.getElementById('itemForm'));
             const existingItem = currentData.find(item => Number(item.id) === Number(fd.get('id')));
-            const unavailableFinance = existingItem && ['cost_rmb', 'freight', 'collected_amount']
-                .some(field => !Number.isFinite(Number(existingItem[field])));
-            fd.set('preserve_finance', unavailableFinance ? '1' : '0');
+            const preserveCost = existingItem && !Number.isFinite(Number(existingItem.cost_rmb));
+            fd.set('preserve_cost', preserveCost ? '1' : '0');
             const qty = ['PARTS', 'PARTS_SOLD'].includes(fd.get('status')) ? parseInt(fd.get('quantity')) || 1 : 1;
             const previousQty = ['PARTS', 'PARTS_SOLD'].includes(existingItem?.status) ? existingItem.quantity : 1;
 
@@ -1989,18 +2217,20 @@ if ($is_initial_admin) {
         document.getElementById('dispatch_max_label').innerText = `(最多可出库: ${maxQty})`;
         document.getElementById('dispatch_unit_collected').value = '';
         document.getElementById('dispatch_receiver').value = '';
-        document.getElementById('dispatchTitle').innerText = '🛒 配件出库 - ' + name;
+        document.getElementById('dispatchTitle').innerText = '配件出库 · ' + name;
 
         document.getElementById('dispatchModal').classList.remove('hidden');
         setTimeout(() => {
+            if (!document.getElementById('dispatchContent')) return;
             document.getElementById('dispatchContent').classList.add('modal-enter-active');
             document.getElementById('dispatch_qty').focus();
         }, 10);
     }
 
     function closeDispatchModal() {
+        window.inventoryDrafts?.close('dispatchForm');
         document.getElementById('dispatchContent').classList.remove('modal-enter-active');
-        setTimeout(() => document.getElementById('dispatchModal').classList.add('hidden'), 200);
+        setTimeout(() => document.getElementById('dispatchModal')?.classList.add('hidden'), 200);
     }
 
     async function submitDispatch(e) {
@@ -2069,24 +2299,26 @@ if ($is_initial_admin) {
     }
 
     function switchSetTab(t) {
-        document.querySelectorAll('.set-tab-btn').forEach(b => {
-            b.classList.remove('bg-slate-800', 'text-white', 'shadow-md');
-            b.classList.add('text-slate-500', 'hover:bg-slate-100');
+        document.querySelectorAll('.set-tab-btn').forEach(button => {
+            const active = button.id === 'setTab_' + t;
+            button.setAttribute('aria-pressed', String(active));
+            document.getElementById(button.id.replace('setTab_', 'setPanel_')).classList.toggle('hidden', !active);
+            if (active) button.scrollIntoView({block:'nearest', inline:'nearest'});
         });
-        const activeTab = document.getElementById('setTab_' + t);
-        if(activeTab) {
-            activeTab.classList.remove('text-slate-500', 'hover:bg-slate-100');
-            activeTab.classList.add('bg-slate-800', 'text-white', 'shadow-md');
-        }
-        document.getElementById('setPanel_pwd').classList.add('hidden');
-        if (document.getElementById('setPanel_tabs')) document.getElementById('setPanel_tabs').classList.add('hidden');
-        if (document.getElementById('setPanel_sub')) document.getElementById('setPanel_sub').classList.add('hidden');
-        if (document.getElementById('setPanel_audit')) document.getElementById('setPanel_audit').classList.add('hidden');
-        if (document.getElementById('setPanel_registration')) document.getElementById('setPanel_registration').classList.add('hidden');
-        document.getElementById('setPanel_' + t).classList.remove('hidden');
+        document.querySelector('.settings-body').scrollTop = 0;
         if (t === 'sub') loadSubAccounts();
         if (t === 'audit') { auditPage = 1; loadAuditEvents(); }
         if (t === 'registration') loadRegistrationSettings();
+    }
+
+    // Reuse the table headings as field labels on narrow screens.
+    function labelSettingsRows(body) {
+        const headings = body.closest('table').tHead.rows[0].cells;
+        for (const row of body.rows) {
+            for (const cell of row.cells) {
+                if (cell.colSpan === 1) cell.dataset.label = headings[cell.cellIndex].textContent;
+            }
+        }
     }
 
     let auditPage = 1;
@@ -2100,13 +2332,16 @@ if ($is_initial_admin) {
         auditHasMore = Boolean(result.data.has_more);
         table.replaceChildren();
         const labels = {'inventory.create':'新增库存','inventory.update':'编辑库存','inventory.status':'流转库存','inventory.delete':'删除库存','inventory.dispatch':'配件出库','inventory.import':'导入库存','inventory.restore':'恢复库存','account.create':'添加员工','account.update':'修改员工','account.delete':'删除员工'};
+        if (!result.data.events.length) {
+            table.innerHTML = '<tr><td colspan="5">暂无操作记录</td></tr>';
+        }
         result.data.events.forEach(event => {
             const row = document.createElement('tr');
             row.className = 'border-t border-slate-100';
             const target = event.entity_type === 'account'
                 ? (event.after_json?.username || event.before_json?.username || '-')
                 : (event.service_no || '-');
-            [event.created_at, event.actor_username, labels[event.action_type] || event.action_type, target].forEach(value => {
+            [String(event.created_at || '').replace(/\.\d+$/, ''), event.actor_username, labels[event.action_type] || event.action_type, target].forEach(value => {
                 const cell = document.createElement('td');
                 cell.className = 'p-3 text-slate-600';
                 cell.textContent = String(value || '-');
@@ -2126,6 +2361,7 @@ if ($is_initial_admin) {
             row.appendChild(actionCell);
             table.appendChild(row);
         });
+        labelSettingsRows(table);
         document.getElementById('auditPrev').disabled = auditPage <= 1;
         document.getElementById('auditNext').disabled = !auditHasMore;
     }
@@ -2162,7 +2398,7 @@ if ($is_initial_admin) {
             const cell = document.createElement('td');
             cell.colSpan = 4;
             cell.className = 'p-5 text-center text-slate-400';
-            cell.textContent = '暂时没有邀请码';
+            cell.textContent = '暂无邀请码';
             row.appendChild(cell);
             table.appendChild(row);
             return;
@@ -2192,6 +2428,7 @@ if ($is_initial_admin) {
             row.appendChild(actionCell);
             table.appendChild(row);
         });
+        labelSettingsRows(table);
     }
 
     async function saveRegistrationMode() {
@@ -2311,6 +2548,7 @@ if ($is_initial_admin) {
         const n = document.getElementById('my_new_pwd').value;
         const c = document.getElementById('my_new_pwd_confirm').value;
         if (!o || !n || !c) return alert("密码框都不能为空！");
+        if (Array.from(n).length < document.getElementById('my_new_pwd').minLength) return alert('新密码至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位。');
         if (n !== c) return alert("两次输入的新密码不一致，请重新输入！");
         const fd = new FormData();
         fd.append('action', 'change_my_password');
@@ -2360,7 +2598,7 @@ if ($is_initial_admin) {
     async function deleteMyAccount() {
         const p = document.getElementById('my_delete_pwd').value;
         if (!p) return alert("必须输入登录密码确认身份！");
-        if (!confirm("⚠️ 危险警告：确认要永久注销并清空所有数据吗？此操作无法撤销！")) return;
+        if (!confirm("确认要永久注销并清空所有数据吗？此操作无法撤销！")) return;
         if (!confirm("再次最后确认：数据一旦删除将永远丢失！真的要注销吗？")) return;
         const fd = new FormData();
         fd.append('action', 'delete_my_account');
@@ -2479,16 +2717,17 @@ if ($is_initial_admin) {
     async function loadSubAccounts() {
         const r = await apiFetch(INVENTORY_API_URL + '?action=list_sub_accounts');
         const j = await r.json();
+        if (j.status !== 'success' || !Array.isArray(j.data)) return alert(j.message || '员工列表读取失败');
         let h = '';
         if (j.data.length === 0) {
-            h = '<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold">暂无员工账户</td></tr>';
+            h = '<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold">暂无员工账号</td></tr>';
         } else {
             subAccountsData = j.data; // <--- 关键修复：把返回的员工数据存到全局，防止 HTML 解析时卡死
             j.data.forEach(u => {
                 let histLabel = u.perm_history_view == 999 ? '全部' : (u.perm_history_view == 6 ? '半年' : '3个月');
                 h += `<tr class="hover:bg-slate-50 transition-all">
                         <td class="p-3 border-b font-bold text-slate-700">${escapeHTML(u.username)}</td>
-                        <td class="p-3 border-b text-center">${u.perm_finance == 1 ? '✅' : '❌'}</td>
+                        <td class="p-3 border-b text-center">${u.perm_finance == 1 ? '已授权' : '未授权'}</td>
                         <td class="p-3 border-b text-center text-sm text-slate-500">${histLabel}</td>
                         <td class="p-3 border-b text-center">
                             <button onclick="editSubAcc(${u.id})" class="text-[#8B0000] hover:underline px-2 text-sm font-bold transition-all">设置</button>
@@ -2497,7 +2736,9 @@ if ($is_initial_admin) {
                       </tr>`;
             });
         }
-        document.getElementById('subAccTable').innerHTML = h;
+        const table = document.getElementById('subAccTable');
+        table.innerHTML = h;
+        labelSettingsRows(table);
     }
 
     function openSubModal() {
@@ -2510,7 +2751,10 @@ if ($is_initial_admin) {
         });
         document.getElementById('sub_perm_del').checked = false;
         document.getElementById('sub_perm_hist').value = "999";
-        document.getElementById('subModalTitle').innerText = '新增员工账户';
+        document.getElementById('subModalTitle').innerText = '新增员工账号';
+        document.getElementById('sub_pass').required = true;
+        document.getElementById('sub_pass').placeholder = '至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位';
+        document.querySelector('.employee-body').scrollTop = 0;
         document.getElementById('subModal').classList.remove('hidden');
         setTimeout(() => document.getElementById('subContent').classList.add('modal-enter-active'), 10);
     }
@@ -2546,6 +2790,9 @@ if ($is_initial_admin) {
 
         document.getElementById('sub_perm_hist').value = u.perm_history_view || "999";
         document.getElementById('subModalTitle').innerText = '编辑员工配置';
+        document.getElementById('sub_pass').required = false;
+        document.getElementById('sub_pass').placeholder = '留空不改，重设至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位';
+        document.querySelector('.employee-body').scrollTop = 0;
         document.getElementById('subModal').classList.remove('hidden');
         setTimeout(() => document.getElementById('subContent').classList.add('modal-enter-active'), 10);
     }
@@ -2553,7 +2800,11 @@ if ($is_initial_admin) {
     async function saveSubAcc(e) {
         e.preventDefault();
 
-        // 将实际的保存动作封装起来
+        const password = document.getElementById('sub_pass');
+        if (password.value && Array.from(password.value).length < password.minLength) {
+            password.focus();
+            return alert('登录密码至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位。');
+        }
         const doSave = async (lockPwd = '') => {
             const fd = new FormData();
             fd.append('action', 'save_sub_account');
@@ -2596,27 +2847,50 @@ if ($is_initial_admin) {
     }
 
     async function delSubAcc(id) {
-        if (!confirm("确定要删除该员工吗？")) return;
+        if (!(await sysConfirm('确认删除该员工账号？该账号将无法再登录。'))) return;
         const fd = new FormData();
         fd.append('action', 'delete_sub_account');
         fd.append('sub_id', id);
-        await apiFetch(INVENTORY_API_URL, {method: 'POST', body: fd});
-        loadSubAccounts();
+        try {
+            const response = await apiFetch(INVENTORY_API_URL, {method: 'POST', body: fd});
+            const result = await response.json();
+            if (result.status !== 'success') return alert(result.message || '删除员工失败。');
+            await loadSubAccounts();
+        } catch {
+            alert('暂时无法确认员工列表，请刷新核对。');
+        }
     }
 
     function downloadTemplate() {
         if (PERM_DOWNLOAD_TPL === 0) return alert('安全拦截：您没有下载模板的权限！');
-        const hd = ["入库日期", "批次", "服务编号", "配置", "数量", "状态", "单件成本", "单件运费", "收货人", "备注", "单件收款金额", "操作"];
-        const r = ["2026-04-23", "第一批", "SV2026-001", "配置信息", "1", "美国仓", "20000", "500", "张三", "顺丰包邮", "0"];
-        const ws = XLSX.utils.aoa_to_sheet([hd, r]);
+        const header = ["批次", "服务编号", "配置", "数量", "状态", "单件成本", "单件运费", "收货人", "备注", "单件收款金额", "操作"];
+        const sheet = XLSX.utils.aoa_to_sheet([header]);
+        const notes = XLSX.utils.aoa_to_sheet([
+            ["仅导入第一张表。请在「模板」页填写数据，保留表头。"],
+            ["服务编号必填。带前导零的编号请按文本格式填写。新增和流转日期由系统自动记录。"],
+            ["整机和维修记录每行 1 台。配件请填写实际数量及单件金额。已售记录需填写收货人和正数收款。"],
+            ["修改现有记录请先导出当前页，并保留记录 ID 和版本。新增一轮维修时在「操作」列填写「新增维修」。"],
+            [],
+            ["填写示例（不会导入）"],
+            header,
+            ["第一批", "SV2026-001", "配置信息", 1, "美国仓", 20000, 500, "张三", "顺丰包邮", 0, ""]
+        ]);
+        sheet['!cols'] = notes['!cols'] = header.map(label => ({wch: ['服务编号', '配置', '备注'].includes(label) ? 24 : 16}));
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "模板");
+        XLSX.utils.book_append_sheet(wb, sheet, "模板");
+        XLSX.utils.book_append_sheet(wb, notes, "填写说明");
         XLSX.writeFile(wb, "进销存批量导入模板.xlsx");
     }
 
     function readInventoryImportRows(worksheet) {
         const rows = XLSX.utils.sheet_to_json(worksheet, {defval: ''});
         if (rows.length === 0) return rows;
+        // Tab names and older spreadsheet names refer to the same statuses.
+        for (const row of rows) {
+            if (typeof row['状态'] !== 'string') continue;
+            if (row['状态'].trim() === '已售出') row['状态'] = '已售';
+            if (row['状态'].trim() === '维修中') row['状态'] = '售后维修';
+        }
 
         const {s: start, e: end} = XLSX.utils.decode_range(worksheet['!ref']);
         for (let column = start.c; column <= end.c; column++) {
@@ -2646,6 +2920,9 @@ if ($is_initial_admin) {
                 const workbook = XLSX.read(new Uint8Array(ev.target.result), {type: 'array'});
                 const rows = readInventoryImportRows(workbook.Sheets[workbook.SheetNames[0]]);
                 if (rows.length === 0) return alert('表格没有可导入的数据。');
+                const missing = rows.find(row => !String(row['服务编号'] ?? '').trim() && !String(row['编号'] ?? '').trim()
+                    && Object.values(row).some(value => String(value ?? '').trim() !== ''));
+                if (missing) return alert(`第 ${missing.__rowNum__ + 1} 行缺少服务编号，未导入任何记录。请补全编号或删除该行。`);
                 const retryKey = 'inventory-import:' + JSON.stringify([file.name, file.size, file.lastModified]);
                 const requestId = sessionStorage.getItem(retryKey) ?? (Date.now() + '-' +
                     Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join(''));
@@ -2681,7 +2958,10 @@ if ($is_initial_admin) {
 
     function exportToExcel() {
         if (PERM_EXPORT === 0) return alert('安全拦截：您没有导出数据的权限！');
-        if (currentData.length === 0) return;
+        if (!inventoryListReady || searchBox.value.trim().toLowerCase() !== currentSearchTerm) {
+            return alert('当前列表尚未加载完成，请等记录显示后再导出。');
+        }
+        if (currentData.length === 0) return alert('当前页没有可导出的记录。');
         const sm = {'US': '美国仓', 'TRANSIT': '国外途中', 'CN_WH': '国内仓', 'SOLD': '已售', 'PARTS': '零配件仓', 'PARTS_SOLD': '已售配件', 'REPAIR': '售后维修', 'REPAIR_DONE': '维修完毕'};
         let isTabLocked = (LOCK_TABS[currentTab] === 1 && !isFinanceUnlocked);
         let sF = (PERM_FINANCE === 1) && !isTabLocked;
@@ -2690,7 +2970,7 @@ if ($is_initial_admin) {
         const ed = currentData.map(r => {
             let qty = parseInt(r.quantity) || 1;
             let o = {
-                "入库日期": r.status_date || '',
+                [inventoryDateLabel(currentTab)]: r.status_date || '',
                 "批次": r.batch_no || '',
                 "编号": r.service_no,
                 "配置": r.config_desc
@@ -2701,15 +2981,13 @@ if ($is_initial_admin) {
             }
             o["状态"] = sm[r.status] || r.status;
 
-            if (sF) {
-                o["成本"] = parseFloat(r.cost_rmb);
-                o["运费"] = parseFloat(r.freight);
-                o["收款金额"] = parseFloat(r.collected_amount);
-                if (isPartsView) {
-                    o["单件成本（参考）"] = (o["成本"] / qty).toFixed(2);
-                    o["单件运费（参考）"] = (o["运费"] / qty).toFixed(2);
-                    o["单件收款金额（参考）"] = (o["收款金额"] / qty).toFixed(2);
-                }
+            if (sF) o["成本"] = parseFloat(r.cost_rmb);
+            o["运费"] = parseFloat(r.freight);
+            o["收款金额"] = parseFloat(r.collected_amount);
+            if (isPartsView) {
+                if (sF) o["单件成本（参考）"] = inventoryScaledAmount(o["成本"], qty).toFixed(2);
+                o["单件运费（参考）"] = inventoryScaledAmount(o["运费"], qty).toFixed(2);
+                o["单件收款金额（参考）"] = inventoryScaledAmount(o["收款金额"], qty).toFixed(2);
             }
             o["收货人"] = r.receiver;
             o["备注"] = r.remarks;
@@ -2727,6 +3005,13 @@ if ($is_initial_admin) {
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "数据");
         XLSX.writeFile(wb, `数据导出_${new Date().getTime()}.xlsx`);
+    }
+
+    function inventoryDateLabel(status) {
+        return {
+            SOLD:'售出日期', PARTS_SOLD:'售出日期', TRANSIT:'发运日期',
+            REPAIR:'送修日期', REPAIR_DONE:'完修日期'
+        }[status] || '入库日期';
     }
 
     function updateDateTime() {
@@ -2761,6 +3046,11 @@ if ($is_initial_admin) {
         if (!itemModal) return false;
 
         const checkedCount = document.querySelectorAll('.row-checkbox:checked').length;
+        const confirming = ['sysConfirm', 'verifyLockModal'].some(id => {
+            const modal = document.getElementById(id);
+            return modal && !modal.classList.contains('hidden');
+        });
+        if (confirming) return false;
         const isItemModalOpen = !itemModal.classList.contains('hidden');
         const isBatchModalOpen = !document.getElementById('batchEditModal').classList.contains('hidden');
         const isSetModalOpen = !document.getElementById('settingsModal').classList.contains('hidden');
@@ -2805,6 +3095,7 @@ if ($is_initial_admin) {
                         if (applyFinancialRevocation(j)) viewKey = inventoryViewKey();
                         if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || !canSilentlyRefresh()) return;
                         currentData = j.data;
+                        inventoryListReady = true;
                         totalFilteredItems = parseInt(j.total);
                         summaryData = j.summary;
                         renderSummaryPanels();
@@ -2843,6 +3134,11 @@ if ($is_initial_admin) {
     // 核心 Toast 函数
     window.sysToast = function(msg, type = 'error') {
         const t = document.getElementById('sysToast');
+        if (!t) {
+            const note = document.querySelector('.ws-locked p');
+            if (note) note.textContent = msg;
+            return;
+        }
         if(type === 'success') {
             t.className = 'fixed top-5 left-1/2 -translate-x-1/2 z-[9999] transition-all duration-300 flex items-center gap-2 px-5 py-3 rounded-full shadow-lg font-bold text-sm tracking-wide bg-emerald-50 text-emerald-700 border border-emerald-200 translate-y-0 opacity-100';
             t.innerHTML = '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>';
@@ -2889,5 +3185,15 @@ if ($is_initial_admin) {
         if (e.target && e.target.type === 'number') e.target.select();
     });
 </script>
+<dialog id="draftConflict" aria-labelledby="draftConflictTitle">
+    <h3 id="draftConflictTitle">原记录有变化，草稿已保留</h3>
+    <p>有记录已更新或不在当前页。为避免覆盖新数据，请复制需要的内容，再核对最新记录。</p>
+    <pre></pre>
+    <form method="dialog">
+        <button type="button" id="draftDiscard">丢弃草稿</button>
+        <button class="ui-primary">保留并关闭</button>
+    </form>
+</dialog>
+<script src="assets/inventory-drafts.js?v=20261215.2"></script>
 </body>
 </html>

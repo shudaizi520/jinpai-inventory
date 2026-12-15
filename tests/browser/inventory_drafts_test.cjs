@@ -1,0 +1,153 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(require.resolve('../../php/assets/inventory-drafts.js'), 'utf8');
+
+function browser() {
+    const storage = new Map(), server = new Map(), calls = [], opened = [];
+    let offline = false;
+    function page(version = 4) {
+        const events = {};
+        const form = {
+            // Named controls shadow the form's .id property in a browser.
+            id: {value:'3'}, getAttribute: () => 'itemForm',
+            querySelector() { return this.notice; }, prepend(node) { this.notice = node; }
+        };
+        const fields = {
+            resumeDraft: {}, draftDiscard: {}, form_id: form.id, itemForm: form,
+            form_row_version: {value:String(version)}, form_remarks: {form,id:'form_remarks',value:''},
+            form_unit_freight: {form,id:'form_unit_freight',value:'14'},
+            form_unit_cost: {form,id:'form_unit_cost',value:'88'},
+            draftConflict: {querySelector() { return this; }, showModal() {this.open = true;}, close() {this.open = false;}},
+        };
+        const window = {addEventListener(type, fn) {events[type] = fn;}};
+        const document = {
+            body:{dataset:{draftOwner:'1-2'}}, getElementById:id => fields[id],
+            addEventListener:window.addEventListener, createElement:()=>({style:{},setAttribute(){},remove(){}}),
+        };
+        const context = {
+            window, document, sessionStorage:{getItem:k=>storage.get(k), setItem:(k,v)=>storage.set(k,v), removeItem:k=>storage.delete(k)},
+            FormData, crypto:require('node:crypto').webcrypto, setTimeout(){}, clearTimeout(){},
+            INVENTORY_API_URL:'api_inventory.php', currentTab:'US', currentSearchTerm:'test', currentDateFilter:null,
+            currentPage:2, inventoryScreenLocked:()=>false, inventoryListReady:true, rowVersionFor:()=>version,
+            switchTab(){}, editItemById(id) {opened.push(id);}, toggleModalFields(){}, alert(){},
+            apiFetch: async (_, {body}) => {
+                const op = body.get('op'), slot = body.get('slot');
+                calls.push(op);
+                if (offline) throw Error('offline');
+                if (op === 'resume') {
+                    assert.equal(body.get('draft_owner'),'1-2');
+                    assert.equal(body.get('_csrf_token'),'fresh form');
+                    server.set(slot, JSON.parse(body.get('draft')));
+                }
+                if (op === 'put') server.set(slot, JSON.parse(body.get('draft')));
+                if (op === 'clear') server.delete(slot);
+                return {ok:true,json:async()=>({status:'success',draft:server.get(slot)})};
+            },
+        };
+        context.fetch = async (url, opts) => {
+            if (offline) throw Error('offline');
+            if (url === 'login.php?unlock=1') return Response.json({csrf:'fresh form'});
+            return context.apiFetch(url, opts);
+        };
+        fields.tab_US = {};
+        vm.runInNewContext(source, context);
+        return {drafts:window.inventoryDrafts, fields, events, type(id, value) {
+            fields[id].value = value;
+            events.input({target:fields[id]});
+        }};
+    }
+    return {storage, server, calls, page, opened, network(up) { offline = !up; }};
+}
+
+test('an immediate lock flushes only edits and restores zero without copying unchanged costs', async () => {
+    const {storage, server, page, opened} = browser();
+    const first = page();
+    first.type('form_remarks', '未提交');
+    first.type('form_unit_freight','0');
+    await first.drafts.flush();
+    assert.deepEqual([...server.values()][0].fields, {form_remarks:'未提交',form_unit_freight:'0'});
+    assert.match([...storage.values()][0], /^[a-f0-9]{32}$/);
+    const next = page();
+    assert.equal(await next.drafts.restore(), true);
+    assert.deepEqual(opened,['3']);
+    assert.equal(next.fields.form_unit_freight.value,'0');
+    assert.equal(next.fields.form_remarks.value,'未提交');
+    next.drafts.close('itemForm');
+    await next.drafts.flush();
+    assert.equal(storage.size,0);
+    assert.equal(server.size,0);
+});
+
+test('clearing an editor while a save is in flight cannot recreate its draft', async () => {
+    const {page, calls, server} = browser();
+    const editor = page();
+    editor.type('form_remarks','first');
+    editor.drafts.flush();
+    editor.drafts.close('itemForm');
+    await editor.drafts.flush();
+    assert.deepEqual(calls,['put','clear']);
+    assert.equal(server.size,0);
+});
+
+test('a changed row only presents the saved text for manual reconciliation', async () => {
+    const {page, opened} = browser();
+    const editor = page();
+    editor.type('form_remarks','原备注');
+    await editor.drafts.flush();
+    const next = page(5);
+    await next.drafts.restore();
+    assert.deepEqual(opened,[]);
+    assert.equal(next.fields.draftConflict.open,true);
+    assert.match(next.fields.draftConflict.textContent,/原备注/);
+});
+
+test('keeping a conflict and editing another record does not discard the older draft', async () => {
+    const {page} = browser();
+    const old = page();
+    old.type('form_remarks','保留内容');
+    await old.drafts.flush();
+    const next = page(5);
+    await next.drafts.restore();
+    next.fields.draftConflict.close();
+    next.type('form_remarks','新内容');
+    await next.drafts.flush();
+    next.drafts.close('itemForm');
+    await next.drafts.flush();
+    assert.equal(next.fields.resumeDraft.hidden, false);
+    await next.drafts.restore();
+    assert.match(next.fields.draftConflict.textContent,/保留内容/);
+});
+
+test('failed offline edit is retried before leaving lock screen without writing fields into browser storage', async () => {
+    const app = browser(), editor = app.page();
+    editor.type('form_remarks','old');
+    await editor.drafts.flush();
+    app.network(false);
+    editor.type('form_remarks','last unsaved edit');
+    await editor.drafts.flush();
+    assert.equal(await editor.drafts.syncAfterUnlock(),false);
+    assert.equal([...app.server.values()][0].fields.form_remarks,'old');
+    app.network(true);
+    assert.equal(await editor.drafts.syncAfterUnlock(),true);
+    assert.deepEqual(app.calls,['put','put','resume']);
+    const reopened = app.page();
+    await reopened.drafts.restore();
+    assert.equal(reopened.fields.form_remarks.value,'last unsaved edit');
+    assert.equal(JSON.stringify([...app.storage]).includes('last unsaved edit'),false);
+});
+
+test('returning online retries the pending draft but never a cancelled edit', async () => {
+    const app = browser(), editor = app.page();
+    app.network(false);
+    editor.type('form_remarks','keep me');
+    await editor.drafts.flush();
+    app.network(true);
+    await editor.events.online();
+    assert.equal([...app.server.values()][0].fields.form_remarks,'keep me');
+    editor.drafts.close('itemForm');
+    await editor.events.online();
+    await editor.drafts.flush();
+    assert.equal(app.server.size,0);
+});

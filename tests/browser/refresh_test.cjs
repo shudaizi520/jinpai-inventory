@@ -76,6 +76,9 @@ test('revoked finance grants mask cached prices even when revision is unchanged 
     assert.equal(page.run('isFinanceUnlocked'), false);
     assert.equal(page.run('currentData[0].cost_rmb'), '***');
     assert.equal(page.run('summaryData.tc'), '***');
+    assert.equal(page.run('currentData[0].freight'), '1.00');
+    assert.equal(page.run('currentData[0].collected_amount'), '20.00');
+    assert.equal(page.run('summaryData.tf'), 1);
     assert.equal(reads, 1);
 });
 
@@ -235,4 +238,26 @@ test('a render-triggered page correction that fails is still retried', async () 
     await correcting;
     await page.run('silentRefresh()');
     assert.equal(page.run('currentData[0].id'), 2);
+});
+
+test('failed list requests keep export paused until a successful retry', async () => {
+    let ready = false;
+    const page = setup(async params => params.get('action') === 'check_update'
+        ? revision(2) : ready ? list(2) : {status:'error', message:'retry'});
+    page.run('inventoryListReady=true');
+    await page.run('loadData()');
+    assert.equal(page.run('inventoryListReady'), false);
+    ready = true;
+    await page.run('silentRefresh()');
+    assert.equal(page.run('inventoryListReady'), true);
+});
+
+test('confirmation and verification keep the displayed row versions stable', async () => {
+    const page = setup(async () => revision(2));
+    for (const id of ['sysConfirm', 'verifyLockModal']) {
+        page.run("document.getElementById('" + id + "').classList.remove('hidden')");
+        assert.equal(page.run('canSilentlyRefresh()'), false);
+        page.run("document.getElementById('" + id + "').classList.add('hidden')");
+    }
+    assert.equal(page.run('canSilentlyRefresh()'), true);
 });

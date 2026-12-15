@@ -48,6 +48,12 @@ test('import handles service number zero and rolls back when a referenced row ha
             safety_import_reference($pdo->query("SELECT * FROM inventory_items WHERE id=" . (int) $zero['id'])->fetch())];
         assert_same('error', safety_import($baseUrl, $rows, $cookies, $session['csrf'])['status']);
         assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM inventory_items WHERE service_no='ROLLBACK-IMPORT'")->fetchColumn());
+
+        $rows[1] = ['服务编号'=>' ', '配置'=>'有数据但无编号', '数量'=>1];
+        assert_same('error', safety_import($baseUrl, $rows, $cookies, $session['csrf'])['status']);
+        assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM inventory_items WHERE service_no='ROLLBACK-IMPORT'")->fetchColumn());
+        $rows[1] = ['服务编号'=>' ', '配置'=>''];
+        assert_same('success', safety_import($baseUrl, $rows, $cookies, $session['csrf'])['status']);
     });
 });
 
@@ -259,48 +265,98 @@ test('ambiguous parts import rejects the entire file without guessing a record',
     });
 });
 
-test('every status-changing entry point enforces source and destination financial locks', function (): void {
+test('staff can move complete sales without a financial grant, while costs stay hidden and amounts remain unchanged', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
-        $pdo->prepare('UPDATE users SET lock_tab_sold=1, lock_password=? WHERE id=10')->execute([password_hash('FinanceVault12!', PASSWORD_DEFAULT)]);
-        $pdo->exec('UPDATE users SET perm_finance=1 WHERE id=11');
-        $pdo->exec("UPDATE inventory_items SET status_date=CURRENT_DATE() WHERE user_id=10 AND status='SOLD'");
-        $pdo->exec("UPDATE inventory_items SET receiver='test-customer' WHERE user_id=10 AND service_no='OWNER-A-ITEM'");
+        $pdo->exec("UPDATE users SET lock_tab_sold=1, lock_tab_cn=1 WHERE id=10");
+        $pdo->exec("UPDATE inventory_items SET status='CN_WH', receiver='buyer' WHERE user_id=10 AND service_no='OWNER-A-ITEM'");
         $session = endpoint_login($baseUrl, 'endpoint-worker-a', 'EndpointOwner12!');
         $cookies = $session['cookies'];
-        $sold = $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-SOLD'")->fetch();
-        $before = $pdo->query('SELECT * FROM inventory_items ORDER BY id')->fetchAll();
-        $save = ['action'=>'save', 'id'=>$sold['id'], 'row_version'=>$sold['row_version'],
-            'service_no'=>$sold['service_no'], 'quantity'=>1, 'status'=>'CN_WH', 'receiver'=>'test-customer'];
-        foreach ([
-            ['action'=>'update_status', 'id'=>$sold['id'], 'row_version'=>$sold['row_version'], 'status'=>'CN_WH'],
-            ['action'=>'batch_update_status', 'ids'=>(string)$sold['id'], 'versions'=>json_encode([$sold['id']=>1]), 'status'=>'CN_WH'],
-            $save,
-        ] as $request) {
-            $response = endpoint_form_request($baseUrl . '/api_inventory.php', $request, $cookies, $session['csrf']);
-            $result = endpoint_json($response);
-            assert_same('error', $result['status'], $request['action'] . ' bypassed the financial lock');
-            assert_same(403, $response['status']);
-            assert_same('FINANCIAL_LOCKED', $result['code'] ?? null);
-        }
-        $result = safety_import($baseUrl, [['服务编号'=>'OWNER-A-SOLD', '状态'=>'国内仓', '数量'=>1] + safety_import_reference($sold)], $cookies, $session['csrf']);
-        assert_same('error', $result['status'], 'Import bypassed the source lock');
-        assert_same('FINANCIAL_LOCKED', $result['code']);
-        $stock = $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-ITEM'")->fetch();
-        $response = endpoint_form_request($baseUrl . '/api_inventory.php', [
-            'action'=>'update_status', 'id'=>$stock['id'], 'row_version'=>1, 'status'=>'SOLD',
-        ], $cookies, $session['csrf']);
-        $result = endpoint_json($response);
-        assert_same('error', $result['status'], 'Destination lock was not enforced');
-        assert_same(403, $response['status']);
-        assert_same('FINANCIAL_LOCKED', $result['code'] ?? null);
-        assert_same($before, $pdo->query('SELECT * FROM inventory_items ORDER BY id')->fetchAll());
+        $post = function (array $data) use ($baseUrl, &$cookies, $session): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        $read = function (string $status) use ($baseUrl, &$cookies): array {
+            return endpoint_json(endpoint_http_request($baseUrl . '/api_inventory.php?action=list&status=' . $status, 'GET', null, [], $cookies));
+        };
+        $row = $read('CN_WH')['data'][0];
+        assert_same('***', $row['cost_rmb']);
+        assert_same('100.00', $row['collected_amount']);
+        assert_same('1.00', $row['freight']);
+        $id = (int)$row['id'];
+        $get = fn () => $pdo->query("SELECT * FROM inventory_items WHERE id=$id")->fetch();
+        $money = fn () => array_intersect_key($get(), array_flip(['cost_rmb','freight','collected_amount']));
+        $before = $money();
+        $move = ['action'=>'update_status','id'=>$id,'status'=>'SOLD','row_version'=>1];
+        assert_same('success', $post($move)['status']);
+        assert_same('SOLD', $get()['status']);
+        $list = $read('SOLD');
+        assert_same(false, $list['finance_unlocked']);
+        foreach (['profit','cost_rmb'] as $key) assert_same('***', $list['data'][0][$key]);
+        assert_same('***', $list['summary']['tp']);
+        assert_same('error', $post($move)['status']);
+        $batch = ['action'=>'batch_update_status','ids'=>(string)$id,'status'=>'CN_WH','versions'=>json_encode([$id=>2])];
+        assert_same('success', $post($batch)['status']);
+        assert_same('CN_WH', $get()['status']);
+        assert_same('success', $post(array_replace($batch,['versions'=>json_encode([$id=>3]), 'status'=>'SOLD']))['status']);
+        assert_same('success', $post(['action'=>'save', 'id'=>$id, 'row_version'=>4, 'status'=>'CN_WH',
+            'service_no'=>$row['service_no'], 'quantity'=>1, 'receiver'=>'buyer', 'preserve_cost'=>'1'])['status']);
+        $import = ['编号'=>$row['service_no'],'状态'=>'已售'] + safety_import_reference($get());
+        assert_same('success', safety_import($baseUrl, [$import], $cookies, $session['csrf'])['status']);
+        assert_same('SOLD', $get()['status']);
+        assert_same($before, $money());
+        assert_same(false, $read('SOLD')['finance_unlocked']);
+    });
+});
 
-        $unlock = endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', ['action'=>'verify_lock', 'pwd'=>'FinanceVault12!'], $cookies, $session['csrf']));
-        assert_same('success', $unlock['status']);
-        $result = endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', [
-            'action'=>'update_status', 'id'=>$sold['id'], 'row_version'=>1, 'status'=>'CN_WH',
-        ], $cookies, $session['csrf']));
-        assert_same('success', $result['status'], 'A properly unlocked transition must remain available');
+test('sale transitions still require edit, warehouse access and complete sale details', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE users SET lock_tab_sold=1 WHERE id=10");
+        $pdo->exec("UPDATE inventory_items SET status='CN_WH', receiver='buyer' WHERE user_id=10 AND service_no='OWNER-A-ITEM'");
+        $id = (int)$pdo->query("SELECT id FROM inventory_items WHERE user_id=10 AND status='CN_WH'")->fetchColumn();
+        $session = endpoint_login($baseUrl, 'endpoint-worker-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $post = function (array $data) use ($baseUrl, &$cookies, $session): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        $move = ['action'=>'update_status','id'=>$id,'status'=>'SOLD','row_version'=>1];
+        foreach (['perm_edit','perm_tab_cn','perm_tab_sold'] as $permission) {
+            $pdo->exec("UPDATE users SET $permission=0 WHERE id=11");
+            assert_same('error', $post($move)['status']);
+            $import = ['编号'=>'OWNER-A-ITEM','状态'=>'已售','记录ID'=>$id,'记录版本'=>1];
+            assert_same('error', safety_import($baseUrl, [$import], $cookies, $session['csrf'])['status']);
+            $pdo->exec("UPDATE users SET $permission=1 WHERE id=11");
+        }
+        foreach (["receiver='   '", "receiver='buyer', collected_amount=0"] as $update) {
+            $pdo->exec("UPDATE inventory_items SET $update WHERE id=$id");
+            $list = endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=list&status=CN_WH', 'GET', null, [], $cookies));
+            assert_same('***', $list['data'][0]['cost_rmb']);
+            assert_same('error', $post($move)['status']);
+            assert_same('error', $post(['action'=>'batch_update_status','ids'=>(string)$id,'versions'=>json_encode([$id=>1]),'status'=>'SOLD'])['status']);
+        }
+        assert_same('CN_WH', $pdo->query("SELECT status FROM inventory_items WHERE id=$id")->fetchColumn());
+    });
+});
+
+test('a protected financial change still requires verification but an unchanged sale does not', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE users SET lock_tab_sold=1 WHERE id=10");
+        $pdo->exec("UPDATE inventory_items SET status='CN_WH', receiver='buyer' WHERE user_id=10 AND service_no='OWNER-A-ITEM'");
+        $row = $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND status='CN_WH'")->fetch();
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $save = ['action'=>'save','id'=>$row['id'],'service_no'=>$row['service_no'],'status'=>'SOLD','row_version'=>1,
+            'receiver'=>'buyer','quantity'=>1,'cost_rmb'=>10,'freight'=>1,'collected_amount'=>100];
+        $post = function (array $data) use ($baseUrl, &$cookies, $session): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        assert_same('FINANCIAL_LOCKED', $post(array_replace($save,['cost_rmb'=>12]))['code']);
+        $import = ['编号'=>$row['service_no'],'状态'=>'已售','成本'=>12] + safety_import_reference($row);
+        assert_same('FINANCIAL_LOCKED', safety_import($baseUrl, [$import], $cookies, $session['csrf'])['code']);
+        assert_same('success', $post(array_replace($save, ['freight'=>3.15, 'collected_amount'=>230.09]))['status']);
+        $list = endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=list&status=SOLD', 'GET', null, [], $cookies));
+        assert_same(false, $list['finance_unlocked']);
+        assert_same('***', $list['data'][0]['profit']);
+        assert_same('3.15', $list['data'][0]['freight']);
+        assert_same('230.09', $list['data'][0]['collected_amount']);
     });
 });
 
@@ -358,7 +414,7 @@ test('valid transitions keep their own record and ignore other tenants service n
     });
 });
 
-test('retrying a masked save after unlocking preserves unavailable financial fields', function (): void {
+test('a masked save without unlocking preserves unavailable financial fields', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
         $pdo->exec('UPDATE users SET lock_tab_sold=1 WHERE id=10');
         $pdo->exec("UPDATE inventory_items SET status_date=CURRENT_DATE() WHERE user_id=10 AND status='SOLD'");
@@ -370,8 +426,6 @@ test('retrying a masked save after unlocking preserves unavailable financial fie
         $request = ['action'=>'save', 'id'=>$item['id'], 'row_version'=>$item['row_version'],
             'service_no'=>$item['service_no'], 'quantity'=>1, 'status'=>'CN_WH', 'receiver'=>'test-customer',
             'cost_rmb'=>0, 'freight'=>0, 'collected_amount'=>0, 'preserve_finance'=>'1'];
-        assert_same(403, endpoint_form_request($baseUrl . '/api_inventory.php', $request, $cookies, $session['csrf'])['status']);
-        assert_same('success', endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', ['action'=>'verify_lock', 'pwd'=>''], $cookies, $session['csrf']))['status']);
         assert_same('success', endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $request, $cookies, $session['csrf']))['status']);
         $after = $pdo->query('SELECT cost_rmb,freight,collected_amount FROM inventory_items WHERE id=' . (int)$item['id'])->fetch();
         assert_same(['cost_rmb'=>'400.00', 'freight'=>'40.00', 'collected_amount'=>'500.00'], $after);

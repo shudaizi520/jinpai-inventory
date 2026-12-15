@@ -1,0 +1,375 @@
+/* Inventory workspace and account screens */
+:root {
+    --ws-red: #b51624;
+    --ws-line: #e2e8f0;
+    --ws-ink: #1e293b;
+    --ws-text: #475569;
+    --ws-dim: #64748b;
+    --ws-soft: #f8fafc;
+    --ws-pink: #fff1f2;
+    --ws-shadow: 0 16px 48px #1e293b1c;
+}
+body, body.access-page {
+    font-family: Geist, system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: var(--ws-ink);
+}
+body :is(button,input,select,kbd) { font-family:inherit }
+body :is(button, a, select, input[type=checkbox]) { cursor:pointer }
+body input:not([type=checkbox]) { cursor:text !important }
+body :is(div,span,p,table,tr,th,td,thead,tbody) { cursor:auto }
+body button:focus-visible,body a:focus-visible,body input[type=checkbox]:focus-visible {
+    outline:2px solid var(--ws-red);outline-offset:2px;
+}
+body button:disabled { opacity:.5;cursor:not-allowed !important }
+body button { transition:background-color .3s cubic-bezier(.22,1,.36,1),color .3s cubic-bezier(.22,1,.36,1) }
+body button:not(:disabled):active { transform:translateY(1px) }
+body input.custom-checkbox {
+    appearance:none;display:inline-grid;place-items:center;vertical-align:middle;
+    width:16px;height:16px;flex:0 0 16px;margin:0;padding:0;
+    border:1px solid #94a3b8;border-radius:4px;background:white;
+}
+body input.custom-checkbox:is(:checked,:indeterminate) { border-color:var(--ws-red);background:var(--ws-red) }
+body input.custom-checkbox:checked::after {
+    content:"";width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;
+    transform:translateY(-1px) rotate(45deg);
+}
+body input.custom-checkbox:indeterminate::after { content:"";width:8px;height:2px;background:white }
+.ws-head .ws-user { font-size:14px }
+.ws-head .ws-user > div { width:32px;height:32px;background:var(--ws-pink);color:var(--ws-red);font-weight:600;text-transform:uppercase }
+#userMenu { padding:4px;box-shadow:var(--ws-shadow);border:1px solid var(--ws-line) }
+#userMenu button { font-size:14px;line-height:20px;font-weight:500;height:40px;border-radius:8px }
+#userMenu .ws-icon,.ws-row .ws-menu .ws-icon,#wsLock .ws-icon { width:16px;height:16px }
+.ws-scroll th,.ws-scroll td { vertical-align:middle }
+.ws-scroll th { text-align:inherit }
+.ws-scroll th.text-center { text-align:center }
+.ws-scroll th.text-right { text-align:right }
+.ws-scroll tr:has(.row-checkbox:checked) { background:var(--ws-pink) }
+.ws-scroll td:not([colspan]) { overflow-wrap:anywhere }
+.ws-scroll td.ws-code { white-space:normal;max-width:16rem }
+.ws-row button { font-size:14px;line-height:20px;font-weight:500 }
+.ws-menu button.ws-delete { background:white;color:var(--ws-red) }
+.ws-menu button.ws-delete:hover { background:var(--ws-pink) }
+#wsLock { font-weight:500;color:var(--ws-text);background:white }
+#wsLock:hover { color:var(--ws-red);background:var(--ws-pink);border-color:transparent }
+#statsSummaryPanel { padding:0 16px 12px;border:0 }
+.periods { position:relative;display:flex;gap:8px;overflow-x:auto;padding:2px;scrollbar-width:thin }
+.periods > * {
+    display:grid;grid-template-columns:auto auto;align-items:center;gap:4px 16px;
+    text-align:left;flex:none;padding:8px 12px;border:1px solid var(--ws-line);
+    border-radius:8px;color:var(--ws-text);font-weight:500;
+}
+.periods button:hover { background:var(--ws-soft) }
+.periods button[aria-pressed=true] { background:var(--ws-pink);border-color:#fecdd3;color:var(--ws-red) }
+.periods span+span { text-align:right;font-weight:400;font-size:12px;color:var(--ws-dim) }
+.periods strong { grid-column:1/-1;font-size:14px;font-weight:600 }
+#batchActionPanel { margin:0 16px 12px;border-radius:8px;min-height:40px }
+#batchActionPanel span.text-slate-300,#batchActionPanel > div { display:none }
+#batchActionPanel button { font-weight:500;white-space:nowrap }
+#paginationPanel { background:white;border-top:0;padding-top:0 }
+#sysToast { max-width:calc(100vw - 32px);width:max-content;overflow-wrap:anywhere }
+
+/* Reusable form controls and dialog frames */
+body [role=dialog] { padding:16px;font-size:14px;line-height:20px;backdrop-filter:blur(4px) }
+body .modal-enter {
+    max-height:calc(100dvh - 32px);min-width:0;overflow:hidden;
+    display:flex;flex-direction:column;border:1px solid var(--ws-line);
+    box-shadow:var(--ws-shadow);border-radius:16px;background:white;
+}
+.modal-enter > :first-child {
+    display:flex;justify-content:space-between;align-items:center;flex:none;
+    gap:12px;padding:16px 24px;background:white;border-bottom:1px solid var(--ws-line);
+    box-shadow:none;
+}
+.modal-enter > :last-child { min-height:0;overflow:auto;overscroll-behavior:contain }
+.modal-enter :is(h3,h4,legend),.modal-enter .font-black { color:var(--ws-ink);font-weight:600;letter-spacing:normal }
+.modal-enter h3 { font-size:18px;line-height:28px;display:flex;gap:8px;align-items:center;overflow-wrap:anywhere }
+.modal-enter :is(h3,.set-tab-btn) .ws-icon { width:18px;height:18px }
+.modal-enter :is(h4,legend) { font-size:16px;line-height:24px }
+.modal-enter label,.modal-enter .font-bold { font-size:14px;font-weight:500;line-height:20px }
+.modal-enter label { color:var(--ws-text) }
+.modal-enter label:not(:has(input[type=checkbox])) { cursor:default !important }
+body :is(.modal-enter,.access-box,.ws-locked) :is(input:not([type=checkbox],[type=hidden]),select) {
+    min-width:0;height:40px;padding:8px 12px;background:white;
+    font-size:14px;font-weight:400;line-height:20px;letter-spacing:normal;
+    border:1px solid #cbd5e1;border-radius:8px;color:var(--ws-ink);
+    box-shadow:none;outline:none;
+}
+body :is(.modal-enter,.access-box) input::placeholder { color:var(--ws-dim);font-weight:400;letter-spacing:normal }
+body :is(.modal-enter,.access-box,.ws-locked) :is(input:not([type=checkbox]),select):focus {
+    border-color:var(--ws-red);box-shadow:0 0 0 3px #b5162412;
+}
+body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft);color:var(--ws-dim);border-color:var(--ws-line) }
+.modal-enter button, #sysConfirm button {
+    display:inline-flex;justify-content:center;align-items:center;gap:8px;
+    border-radius:8px;box-shadow:none;white-space:nowrap;letter-spacing:normal;
+    font-size:14px;line-height:20px;font-weight:500;min-height:40px;padding:8px 16px;
+}
+.modal-enter button[aria-label="关闭"] {
+    width:32px;min-height:32px;padding:4px;flex:none;background:transparent;color:var(--ws-dim);
+}
+.modal-enter button[aria-label="关闭"]:hover { color:var(--ws-ink);background:#f1f5f9 }
+.modal-enter :is(button[type=submit],button.ui-primary,button.text-white:not(.bg-red-600)),.access-box button.text-white,.access-box a.text-white {
+    background:var(--ws-red);font-weight:600;color:white;
+}
+.modal-enter :is(button[type=submit],button.ui-primary,button.text-white):hover,.access-box :is(button,a).text-white:hover { background:#8b0000 }
+.modal-enter button[onclick^="close"]:not([aria-label]) { background:white;border:1px solid var(--ws-line);color:var(--ws-text) }
+.modal-enter button[onclick^="close"]:not([aria-label]):hover { background:var(--ws-soft) }
+#batchEditForm > div:not(.hidden):has(input) { display:grid;grid-template-columns:16px 6rem minmax(0,1fr);gap:12px }
+#batchEditForm label { width:auto;font-size:14px;white-space:nowrap;cursor:pointer !important }
+#batchEditForm input:not([type=checkbox]) { width:100% }
+#dispatchContent { max-width:28rem }
+#modalContent { max-width:40rem }
+#itemForm .grid { gap:16px }
+#itemForm div:has(> #form_batch_no):has(+ #modal_qty_container[style*="none"]),
+#itemForm .grid:not(:has(#modal_cost_container:not(.hidden))) div:has(> #form_unit_collected) { grid-column:1/-1 }
+#wsTotals button { margin-left:12px;color:var(--ws-red);font-weight:500 }
+#itemForm .grid > div { min-width:0 }
+#itemForm label { margin-bottom:8px }
+#itemForm hr { border-color:var(--ws-line) }
+#dispatch_max_label { color:var(--ws-dim);font-weight:400 }
+#verifyLockContent p { color:var(--ws-text);margin-bottom:8px }
+#verifyLockContent input { text-align:left }
+#lockRecContent .space-y-3 input, #setPanel_pwd select+input { margin-top:4px }
+#lockRecContent .text-orange-800 { color:var(--ws-text) }
+#lockRecContent .border-orange-100 { border-color:var(--ws-line);background:var(--ws-soft) }
+
+/* Settings */
+#settingsContent { width:100%;max-width:60rem;height:min(45rem,calc(100dvh - 48px)) }
+#settingsContent > :last-child { overflow:hidden }
+.settings-nav {
+    display:flex;flex-direction:column;gap:4px;flex:0 0 12rem;
+    padding:16px 12px;overflow:auto;background:white;border-right:1px solid var(--ws-line);
+}
+.settings-nav .set-tab-btn { justify-content:flex-start;gap:12px;padding:12px 16px;color:var(--ws-text);flex:none }
+.settings-nav .set-tab-btn:hover { background:var(--ws-soft) }
+.settings-nav .set-tab-btn[aria-pressed=true] { color:var(--ws-red);background:var(--ws-pink);font-weight:600 }
+.settings-body { min-width:0;flex:1;padding:24px;background:var(--ws-soft);overflow-y:auto;overscroll-behavior:contain }
+.settings-body .settings-section {
+    margin:0;background:white;border:1px solid var(--ws-line);border-radius:12px;padding:24px;
+}
+.settings-body .settings-section+.settings-section { margin-top:16px }
+.settings-section h4,.settings-section h4 span { font-weight:600;font-size:16px;line-height:24px }
+.settings-section > h4,.settings-section > div:has(> h4) {
+    display:flex;align-items:center;justify-content:space-between;
+    gap:12px;margin:0 0 16px;padding:0;border:0;flex-wrap:wrap;
+}
+.settings-section h4 button { color:var(--ws-text);font-size:14px;padding:4px 8px;min-height:32px;background:white;border:1px solid var(--ws-line) }
+.settings-section h4 button:hover { color:var(--ws-red);background:var(--ws-soft) }
+.settings-section .settings-field { display:grid;grid-template-columns:7rem minmax(0,1fr);gap:12px;align-items:center }
+.settings-section .settings-field span { font-weight:500 }
+.settings-field+button { width:auto;align-self:flex-end }
+.settings-section.danger h4 { color:var(--ws-red) }
+.settings-section > div:has(>table) { overflow:auto;scrollbar-width:thin }
+.settings-section table { width:100%;font-size:14px;line-height:20px;text-align:left }
+.settings-section table :is(th,td) { vertical-align:middle;padding:12px;white-space:nowrap;font-weight:400;color:var(--ws-ink) }
+.settings-section table thead th { font-weight:500;color:var(--ws-text);background:var(--ws-soft) }
+.settings-section tbody tr { border-top:1px solid var(--ws-line) }
+.settings-section tbody tr:hover { background:var(--ws-soft) }
+.settings-section td[colspan] { text-align:center;color:var(--ws-dim);padding:32px 16px }
+.settings-section table td button { min-height:32px;padding:4px 8px }
+.settings-section table td button:hover { background:var(--ws-pink) }
+.settings-section .settings-actions,.employee-footer { display:flex;justify-content:flex-end;gap:12px }
+.settings-actions { margin-top:16px }
+.settings-section .settings-note { margin:-4px 0 16px;font-size:14px;color:var(--ws-dim) }
+.settings-section table.warehouse-settings { border-collapse:separate;border-spacing:0;border-radius:8px;border:1px solid var(--ws-line);overflow:hidden }
+.settings-section .warehouse-settings :is(th,td) { width:33.333%;text-align:center;padding:0;height:44px }
+.settings-section .warehouse-settings th:first-child { text-align:left;padding-left:16px }
+.warehouse-settings tbody :is(th,td) { border-top:1px solid var(--ws-line) }
+.warehouse-settings label { display:grid;place-items:center;min-height:44px;width:100% }
+#newInviteCode { white-space:normal;overflow-wrap:anywhere }
+#newInviteCode:empty { display:none }
+#inviteExpiresDays,#registrationMode { text-overflow:ellipsis }
+#subContent { width:100%;max-width:38rem;padding:0 }
+#employeeForm { overflow:hidden;display:flex;flex-direction:column;min-height:0 }
+.employee-body { overflow:auto;overscroll-behavior:contain;padding:24px;display:flex;flex-direction:column;gap:24px }
+.employee-body > * { flex:none;min-width:0 }
+.employee-fields,.permission-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px }
+.employee-fields label { min-width:0;display:grid;gap:8px }
+.employee-fields input { width:100% }
+.employee-body legend { margin-bottom:12px }
+.employee-body fieldset { padding-top:0 }
+.permission-grid { grid-template-columns:repeat(3,minmax(0,1fr));gap:8px }
+.permission-grid label { display:flex;align-items:center;gap:8px;min-height:32px;font-weight:400;color:var(--ws-ink) }
+.permission-grid label:has(#sub_perm_del) { color:var(--ws-red) }
+.permission-grid label:has(#sub_perm_fin) { grid-column:1/-1 }
+.warehouse-grid { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.history-field { display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--ws-line);padding-top:16px }
+.history-field select { width:50% }
+.employee-footer { padding:16px 24px;border-top:1px solid var(--ws-line);flex:none }
+
+/* Sign-in, registration and recovery */
+body.access-page {
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:24px;background:#f1f5f9;min-height:100dvh;margin:0;padding:32px 16px;
+    font-size:14px;line-height:20px;
+}
+.access-box {
+    width:min(100%,26rem);padding:32px;border-radius:16px;
+    border:1px solid var(--ws-line);background:white;box-shadow:var(--ws-shadow);
+}
+.access-box.registration-box { width:min(100%,34rem) }
+.access-box h2 { font-size:24px;line-height:32px;font-weight:600;color:var(--ws-ink);letter-spacing:normal }
+.access-box h3 { color:var(--ws-ink);font-size:14px;font-weight:600;letter-spacing:normal }
+.access-box img { width:48px;height:48px }
+.access-box > .text-center:first-child { margin-bottom:24px }
+.access-box label { display:block;margin-bottom:8px;color:var(--ws-text);font-weight:500 }
+.access-box form, .access-box .grid { gap:16px }
+.access-box .grid > div { min-width:0 }
+.access-box :is(button,a).text-white {
+    display:flex;align-items:center;justify-content:center;min-height:44px;
+    font-size:16px;line-height:24px;letter-spacing:normal;
+    box-shadow:none;padding:8px 16px;border-radius:8px;
+}
+.access-box .space-y-4 select+input { margin-top:4px }
+.access-box .text-orange-800 { color:var(--ws-text) }
+.access-box .border-orange-100 { border-color:var(--ws-line);background:var(--ws-soft) }
+.access-box .font-black { font-weight:600 }
+.access-box .text-slate-400 { font-size:14px;line-height:20px;color:var(--ws-dim) }
+.access-box .text-slate-400 :is(a,button):hover,.access-box button.text-slate-400:hover { color:var(--ws-red) }
+.access-page footer { color:var(--ws-dim);font-size:12px;line-height:16px }
+.ws-locked { padding:24px;text-align:center;overflow:auto }
+.ws-locked :is(input,button) { max-width:100% }
+.ws-locked p { color:var(--ws-dim) !important }
+.ws-locked button { background:var(--ws-red) !important }
+@media(max-width:72rem) {
+    .ws-tools:has(#wsLock:not([hidden])) .ws-search { width:12rem }
+    .ws-tools .ws-files,.ws-tools .ws-add { padding-inline:12px }
+}
+@media(max-width:66rem) {
+    .ws-bar { flex-wrap:wrap }
+    .ws-tools { width:100% }
+    .ws-tools .ws-search { flex:1 }
+}
+@media(max-width:50rem) {
+    .settings-nav { flex-direction:row;flex:0 0 auto;gap:4px;padding:8px;border:0;border-bottom:1px solid var(--ws-line);scrollbar-width:thin }
+    .settings-nav .set-tab-btn { padding:8px;gap:8px }
+    #settingsContent > :last-child { flex-direction:column }
+    .settings-body { padding:12px }
+    .settings-body .settings-section { padding:16px }
+}
+@media(max-width:44rem) {
+    .ws-tools .ws-search { flex:1 0 100%;order:-1 }
+    .ws-tools .ws-files,.ws-tools .ws-add { gap:4px;padding-inline:8px }
+    .ws-tools:has(#wsLock:not([hidden])) > *:not(.ws-search) { flex:1 1 auto }
+    #wsLock { width:auto }
+    .ws-tools:has(#wsLock:not([hidden])) .ws-files:not(#wsLock) svg:first-child { display:none }
+    #batchActionPanel { gap:8px;margin:0 12px 8px }
+    #batchActionPanel button { font-size:12px }
+    #statsSummaryPanel { padding:0 12px 8px }
+    body [role=dialog] { padding:8px }
+    body .modal-enter { max-height:calc(100dvh - 16px) }
+    #settingsContent { height:calc(100dvh - 16px) }
+    .modal-enter > :first-child,.modal-enter > .p-6,.employee-body,.employee-footer { padding:16px }
+    .modal-enter h3 { font-size:16px;line-height:24px }
+    .modal-enter h4,.employee-body legend { font-size:14px;line-height:20px }
+    .employee-body { gap:16px }
+    .permission-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .settings-section .settings-field { grid-template-columns:minmax(0,1fr);gap:4px }
+    .settings-section table:not(.warehouse-settings) thead {
+        position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;
+    }
+    .settings-section table:not(.warehouse-settings) tbody { display:block }
+    .settings-section table:not(.warehouse-settings) tbody tr { display:grid;padding:12px;gap:8px }
+    .settings-section table:not(.warehouse-settings) tbody tr:first-child { border-top:none }
+    .settings-section td[data-label] {
+        display:flex;align-items:center;justify-content:flex-end;text-align:right;
+        gap:8px;padding:0;white-space:normal;overflow-wrap:anywhere;border:0;
+    }
+    .settings-section td[data-label]::before { content:attr(data-label);margin-right:auto;color:var(--ws-dim);flex:none }
+    .settings-section table td button { min-height:36px;background:var(--ws-soft) }
+    .settings-section .flex:has(>input),.settings-section .flex:has(>#registrationMode) { flex-wrap:wrap }
+    .settings-section .flex > input,.settings-section .flex > #registrationMode { flex:1 0 100% }
+    .settings-section .flex:has(>input) button,.settings-section .flex:has(>#registrationMode) button { margin-left:auto }
+    .settings-section .warehouse-settings :is(th,td) { font-size:12px;height:40px }
+    .settings-section .warehouse-settings th:first-child { padding-left:8px;width:30% }
+    .settings-section .warehouse-settings th:nth-child(2) { width:24% }
+    .settings-section .warehouse-settings th:last-child { width:46% }
+    #setPanel_registration .settings-section > div > .flex { width:100% }
+    #inviteExpiresDays { flex:1 }
+    #itemForm .grid { gap:12px }
+    .access-box { padding:24px }
+    .access-box h2 { font-size:20px;line-height:28px }
+    .registration-box .grid,.employee-fields { grid-template-columns:1fr }
+}
+@media(max-width:23rem) {
+    .ws-tools:has(#wsLock:not([hidden])) button .ws-icon { display:none }
+    .ws-head nav button { font-size:12px }
+    .ws-tools .ws-files,.ws-tools .ws-add { padding-inline:4px;font-size:12px }
+    #batchEditForm > div:not(.hidden):has(input) { gap:8px;grid-template-columns:16px 5rem minmax(0,1fr) }
+    .history-field { align-items:stretch;flex-direction:column }
+    .history-field select { width:100% }
+    .permission-grid label { font-size:12px }
+}
+@media(prefers-reduced-motion:reduce) {
+    body *, body *::before,body *::after { transition:none !important;animation:none !important }
+}
+
+/* Sign-in and account recovery use native controls, independent of the inventory table styles. */
+.sign-in,.sign-in * { box-sizing:border-box }
+body.sign-in { background:#f1f5f9;gap:24px }
+.sign-in [hidden],.login-message:empty { display:none }
+.sign-in :is(h1,p,fieldset) { padding:0;margin:0;border:none }
+.login-shell {
+    display:grid;grid-template-columns:1fr 1fr;align-items:stretch;
+    background:white;border:1px solid var(--ws-line);border-radius:24px;
+    box-shadow:var(--ws-shadow);overflow:hidden;width:min(100%,58rem);min-height:32rem;
+}
+.login-brand {
+    background:linear-gradient(155deg,#f8fafc,#e2e8f0);display:flex;flex-direction:column;
+    padding:40px 0;justify-content:space-between;gap:16px;
+}
+.login-name,.login-modules { display:flex;align-items:center }
+.login-name { padding:0 40px;font-size:20px;line-height:28px;gap:12px;font-weight:600 }
+.login-name img { flex:none }
+.login-name span { font-size:14px;font-weight:400;color:var(--ws-text);border-left:1px solid #cbd5e1;line-height:16px;padding-left:12px }
+.login-art { width:100%;height:auto;max-width:30rem;align-self:center }
+.login-modules { justify-content:center;gap:16px;color:var(--ws-text) }
+.login-modules i { width:4px;height:4px;background:#94a3b8;border-radius:50% }
+.login-content { padding:48px clamp(32px,4vw,56px);display:flex;align-items:center;min-width:0 }
+.login-content section { width:100%;min-width:0 }
+.login-content h1 { font-size:24px;line-height:32px;font-weight:600 }
+.login-content .login-hint { color:var(--ws-dim);margin:8px 0 32px }
+.login-content form,.login-content fieldset { display:grid;gap:20px;min-width:0;grid-template-columns:minmax(0,1fr) }
+.login-content label { display:block;margin-bottom:8px;font-weight:500 }
+.login-row { display:flex;align-items:baseline;justify-content:space-between }
+.login-field { position:relative;display:flex;align-items:center }
+.login-content :is(button,a) {
+    color:var(--ws-red);background:transparent;text-decoration:none;font:inherit;
+    padding:0;border:0;font-weight:500;
+}
+.login-content :is(button:not(.login-action,.login-eye),a):hover { text-decoration:underline;text-underline-offset:4px }
+.login-content input {
+    background:white;border:1px solid #cbd5e1;border-radius:8px;color:var(--ws-ink);
+    font:inherit;font-size:16px;height:48px;width:100%;padding:0 12px;min-width:0;
+}
+.login-field input { padding-left:44px }
+#access_password { padding-right:44px }
+.login-content input:focus { outline:0;border-color:var(--ws-red);box-shadow:0 0 0 3px #b5162412 }
+.login-content input::placeholder { color:var(--ws-dim);font-size:14px }
+.login-field svg { stroke:currentColor;width:20px;height:20px;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.6 }
+.login-field > svg { position:absolute;left:16px;color:var(--ws-dim);pointer-events:none }
+.login-field:focus-within > svg,.login-field .login-eye:hover { color:var(--ws-red) }
+.login-field .login-eye { display:grid;place-items:center;position:absolute;right:4px;width:40px;height:40px;color:var(--ws-dim);border-radius:8px }
+.login-eye[aria-pressed=false] .eye-slash { display:none }
+.login-content .login-action { background:var(--ws-red);color:white;border-radius:8px;padding:12px;font-size:16px;line-height:24px;font-weight:600;margin-top:4px }
+.login-content .login-action:hover { background:#8b0000 }
+.login-content .login-message { color:var(--ws-red);overflow-wrap:anywhere }
+.login-content .login-message.success { color:#047857 }
+.login-content small { display:block;color:var(--ws-text);font-size:12px;margin-top:4px }
+.login-content .login-register,.login-content .login-back { text-align:center;margin-top:24px;color:var(--ws-dim);width:100% }
+.login-content .login-register a { white-space:nowrap }
+@media(max-width:50rem) {
+    .login-shell { display:block;width:min(100%,27rem);min-height:0;border-radius:16px }
+    .login-brand { background:white;padding:32px 0 0 }
+    .login-name { padding:0 32px }
+    .login-art,.login-modules { display:none }
+    .login-content { padding:32px }
+    .login-content .login-hint { margin-bottom:24px }
+}
+@media(max-width:26rem) {
+    .login-brand { padding-top:24px }
+    .login-name { padding:0 24px;gap:8px }
+    .login-name span { padding-left:8px }
+    .login-content { padding:24px }
+}

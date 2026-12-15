@@ -13,6 +13,15 @@ if (initial_admin_setup_available($pdo)) {
     exit;
 }
 
+// A locked tab can outlive its PHP login. Use the normal sign-in checks with a fresh form.
+$inlineUnlock = ($_GET['unlock'] ?? '') === '1';
+if ($inlineUnlock) {
+    header('Cache-Control: no-store');
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        json_response(['csrf' => csrf_token()]);
+    }
+}
+
 function login_lock_message(PDO $pdo, string $ip, string $username): ?string
 {
     $ipLock = auth_lock_until($pdo, 'ip', $ip);
@@ -112,9 +121,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['api_action'])) {
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
     try {
-        require_csrf();
         $username = trim((string) ($_POST['username'] ?? ''));
+        require_csrf();
         $password = (string) ($_POST['password'] ?? '');
+        if ($inlineUnlock) {
+            $expectedId = filter_var($_POST['user_id'] ?? null, FILTER_VALIDATE_INT);
+            if (!$expectedId || $expectedId < 1 || (isset($_SESSION['user_id']) && (int) $_SESSION['user_id'] !== $expectedId)) {
+                throw new HttpException('当前登录账号已切换，请选择「切换账号」重新登录。', 409);
+            }
+        }
         if ($username === '' || strlen($username) > 50) {
             throw new HttpException('用户名或密码不正确。', 400);
         }
@@ -128,7 +143,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
             $verification = $user
                 ? verify_stored_secret($password, (string) $user['password'])
                 : ['valid' => false, 'upgrade_hash' => null];
-            if ($user && $verification['valid']) {
+            if ($user && $verification['valid'] && (!$inlineUnlock || (int) $user['id'] === $expectedId)) {
                 clear_auth_failures($pdo, 'ip', $ip);
                 clear_auth_failures($pdo, 'username', $username);
                 if ($verification['upgrade_hash'] !== null) {
@@ -136,7 +151,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
                         ->execute([$verification['upgrade_hash'], $user['id']]);
                 }
                 establish_authenticated_session($user);
+                $_SESSION["fresh_login"] = true;
                 session_write_close();
+                if ($inlineUnlock) json_response(['status'=>'success']);
                 header('Location: index.php');
                 exit;
             }
@@ -147,10 +164,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
                 : '登录尝试过多，账号已暂时锁定。', 401);
     } catch (HttpException $exception) {
         http_response_code($exception->statusCode());
-        $error = $exception->getMessage();
+        if ($inlineUnlock) {
+            json_response(['status'=>'error', 'message'=>$exception->statusCode() === 403
+                ? '验证已更新，请重新输入密码。' : $exception->getMessage()], $exception->statusCode());
+        }
+        $error = $exception->statusCode() === 403
+            ? '登录页已过期，页面已更新，请重新输入密码。'
+            : $exception->getMessage();
     } catch (Throwable $exception) {
         $requestId = safe_log($exception);
         $error = '登录暂时无法完成，请稍后重试。请求编号：' . $requestId;
+        if ($inlineUnlock) json_response(['status'=>'error', 'message'=>$error], 500);
     }
 }
 ?>
@@ -158,136 +182,186 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>登录 - 金牌卖家进销存</title>
-    <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg">
-    <script src="assets/tailwindcss.js"></script>
-    <style>
-        input::placeholder { color: #94a3b8; font-size: 14px; }
-    </style>
-
+    <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
+</head>
+<body class="access-page sign-in">
+    <main class="login-shell">
+        <div class="login-brand">
+            <div class="login-name">
+                <img width="40" height="40" src="assets/inventory-logo.svg?v=20261215.3" alt="">
+                金牌卖家<span>进销存系统</span>
+            </div>
+            <img class="login-art" src="assets/warehouse.svg?v=20261215.3" width="480" height="360" alt="">
+            <div class="login-modules" aria-hidden="true">整机库存 <i></i> 零配件 <i></i> 售后维修</div>
+        </div>
+        <div class="login-content">
+            <section id="loginPanel" aria-labelledby="login-title">
+                <h1 id="login-title">登录工作台</h1>
+                <p class="login-hint"><?= match ($_GET['reason'] ?? '') {
+                    'expired' => '登录状态已失效，请重新登录。',
+                    'locked' => '连续输入错误，账号已暂时锁定，请稍后再试。',
+                    default => '主账号和员工账号均可登录',
+                } ?></p>
+                <form method="post" id="loginForm">
+                    <input type="hidden" name="_csrf_token" value="<?php echo e(csrf_token()); ?>">
+                    <div>
+                        <label for="access_username">用户名</label>
+                        <div class="login-field">
+                            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>
+                            <input type="text" name="username" id="access_username" required placeholder="请输入用户名"
+                                   value="<?= e($username ?? '') ?>" autocomplete="username" autocapitalize="none" spellcheck="false">
+                        </div>
+                    </div>
+                    <div>
+                        <div class="login-row">
+                            <label for="access_password">登录密码</label>
+                            <button type="button" id="forgot">忘记密码？</button>
+                        </div>
+                        <div class="login-field">
+                            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
+                            <input type="password" name="password" id="access_password" required placeholder="请输入登录密码" autocomplete="current-password">
+                            <button type="button" class="login-eye" aria-label="显示密码" aria-pressed="false" aria-controls="access_password">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M3 3l18 18"/></svg>
+                            </button>
+                        </div>
+                        <small id="capsNote" hidden>大写锁定已开启</small>
+                    </div>
+                    <p class="login-message" role="alert" id="loginMessage"><?= e($error) ?></p>
+                    <button type="submit" class="login-action" id="loginBtn">登录</button>
+                </form>
+                <?php if (registration_is_available($registrationMode)): ?>
+                    <p class="login-register">还没有主账号？ <a href="register.php"><?= $registrationMode === 'invite' ? '使用邀请码注册' : '注册主账号' ?></a></p>
+                <?php endif; ?>
+            </section>
+            <section id="recoverPanel" aria-labelledby="recovery-title" hidden>
+                <h1 id="recovery-title">找回主账号密码</h1>
+                <p class="login-hint">员工账号请联系主账号重置密码</p>
+                <form id="recoverForm">
+                    <div id="rec_step1">
+                        <label for="rec_user">主账号用户名</label>
+                        <input id="rec_user" placeholder="请输入用户名" autocomplete="username" required>
+                    </div>
+                    <fieldset id="rec_step2" disabled hidden>
+                        <?php for ($i=1; $i<=3; $i++): ?>
+                        <div>
+                            <label for="rec_a<?= $i ?>" id="lbl_q<?= $i ?>"></label>
+                            <input id="rec_a<?= $i ?>" placeholder="请输入答案" autocomplete="off" required>
+                        </div>
+                        <?php endfor; ?>
+                        <div>
+                            <label for="rec_new_pwd">新登录密码</label>
+                            <input type="password" id="rec_new_pwd" placeholder="至少 <?= LOGIN_PASSWORD_MIN_LENGTH ?> 位"
+                                   autocomplete="new-password" minlength="<?= LOGIN_PASSWORD_MIN_LENGTH ?>" maxlength="128" required>
+                        </div>
+                    </fieldset>
+                    <p class="login-message" id="recMessage" role="alert"></p>
+                    <button type="submit" class="login-action" id="recSubmit">下一步</button>
+                </form>
+                <button type="button" class="login-back" id="backToLogin">返回登录</button>
+            </section>
+        </div>
+    </main>
+    <footer>© <?= date('Y') ?> 金牌卖家进销存系统</footer>
     <script>
-        sessionStorage.removeItem('sys_tab_locked');
-        localStorage.removeItem('sys_global_locked');
-        localStorage.removeItem('sys_shared_active_time');
-    </script>
-    </head>
-<body class="flex items-center justify-center h-screen relative overflow-hidden bg-slate-100 font-sans">
+    const byId = id => document.getElementById(id);
+    const form = byId('loginForm');
+    const password = byId('access_password');
+    const eye = document.querySelector('.login-eye');
+    function showPassword(visible) {
+        password.type = visible ? 'text' : 'password';
+        eye.setAttribute('aria-pressed', String(visible));
+        eye.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+    }
+    eye.addEventListener('click', () => showPassword(password.type === 'password'));
+    for (const type of ['keydown', 'keyup']) {
+        password.addEventListener(type, event => {
+            byId('capsNote').hidden = !event.getModifierState('CapsLock');
+        });
+    }
+    password.addEventListener('blur', () => byId('capsNote').hidden = true);
+    form.addEventListener('submit', event => {
+        const button = byId('loginBtn');
+        if (button.disabled) return event.preventDefault();
+        showPassword(false);
+        button.disabled = true;
+        button.textContent = '登录中…';
+    });
+    window.addEventListener('pageshow', () => {
+        byId('loginBtn').disabled = false;
+        byId('loginBtn').textContent = '登录';
+    });
 
-    <div class="absolute inset-0 z-0 bg-gradient-to-br from-slate-200 via-slate-100 to-red-100" aria-hidden="true"></div>
-
-    <div id="loginPanel" class="bg-white px-10 py-12 rounded-[28px] shadow-2xl w-[420px] z-10 transition-opacity duration-300 relative">
-        <div class="text-center mb-10">
-            <div class="flex justify-center mb-4">
-                <img src="assets/inventory-logo.svg" alt="金牌卖家进销存" class="w-12 h-12 hover:scale-110 duration-200">
-            </div>
-            <h2 class="text-[22px] font-black text-[#8B0000] tracking-wider">金牌卖家 Workstation</h2>
-        </div>
-
-        <?php if($error): ?>
-            <div class="bg-red-50 text-red-600 border border-red-100 p-3 rounded-xl mb-6 text-sm font-bold shadow-sm text-center">
-                <?php echo e($error); ?>
-            </div>
-        <?php endif; ?>
-
-        <form method="POST" class="flex flex-col gap-5" onsubmit="if(this.submitted) return false; this.submitted = true; document.getElementById('loginBtn').disabled = true; document.getElementById('loginBtn').innerText = '验证中...';">
-            <input type="hidden" name="_csrf_token" value="<?php echo e(csrf_token()); ?>">
-            <div>
-                <input type="text" name="username" required placeholder="请输入系统用户名" autocomplete="off" class="w-full bg-[#F8F9FA] border border-slate-200 rounded-xl px-4 py-3.5 focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] outline-none transition-all text-slate-800 font-medium">
-            </div>
-            <div>
-                <input type="password" name="password" required placeholder="请输入密码" class="w-full bg-[#F8F9FA] border border-slate-200 rounded-xl px-4 py-3.5 focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] outline-none transition-all text-slate-800 font-medium">
-            </div>
-
-            <button type="submit" id="loginBtn" class="w-full bg-[#8B0000] text-white font-bold py-3.5 rounded-xl hover:bg-[#600000] shadow-lg shadow-red-900/20 transition-all mt-4 text-[15px] tracking-widest disabled:opacity-50 disabled:cursor-not-allowed">
-                立即登录
-            </button>
-        </form>
-
-        <div class="mt-8 flex justify-between items-center text-xs font-medium text-slate-400 px-1">
-            <button type="button" onclick="toggleRecover(true)" class="hover:text-[#8B0000] transition-colors">忘记密码？</button>
-            <?php if (registration_is_available($registrationMode)): ?>
-                <a href="register.php" class="hover:text-[#8B0000] transition-colors"><?php echo $registrationMode === 'invite' ? '使用邀请码注册' : '创建独立新账户'; ?></a>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <div id="recoverPanel" class="bg-white px-10 py-12 rounded-[28px] shadow-2xl w-[420px] z-20 absolute hidden flex-col transition-opacity duration-300">
-        <div class="flex justify-between items-center mb-8">
-            <h2 class="text-xl font-black text-[#8B0000]">找回主账号密码</h2>
-            <button onclick="toggleRecover(false)" class="text-sm font-bold text-slate-400 hover:text-slate-600">返回登录</button>
-        </div>
-
-        <div id="rec_step1" class="flex flex-col gap-5">
-            <p class="text-sm text-slate-500 mb-1 leading-relaxed">请输入您的主账号用户名，系统将提取您的密保问题进行验证。</p>
-            <input type="text" id="rec_user" placeholder="请输入系统用户名" class="w-full bg-[#F8F9FA] border border-slate-200 rounded-xl px-4 py-3.5 focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] outline-none transition-all text-slate-800 font-medium">
-            <button onclick="fetchQuestions()" class="w-full bg-[#8B0000] text-white font-bold py-3.5 rounded-xl hover:bg-[#600000] shadow-lg shadow-red-900/20 transition-all mt-2 text-[15px] tracking-wider">下一步验证</button>
-        </div>
-
-        <div id="rec_step2" class="hidden flex flex-col gap-4">
-            <div class="bg-orange-50/50 p-4 rounded-xl border border-orange-100 space-y-4 mb-2">
-                <div>
-                    <div class="text-xs font-bold text-orange-800 mb-1.5 pl-1" id="lbl_q1"></div>
-                    <input type="text" id="rec_a1" placeholder="输入答案" class="w-full text-sm bg-white border border-slate-200 rounded-lg px-3 py-2.5 outline-none focus:border-orange-500 transition-all">
-                </div>
-                <div>
-                    <div class="text-xs font-bold text-orange-800 mb-1.5 pl-1" id="lbl_q2"></div>
-                    <input type="text" id="rec_a2" placeholder="输入答案" class="w-full text-sm bg-white border border-slate-200 rounded-lg px-3 py-2.5 outline-none focus:border-orange-500 transition-all">
-                </div>
-                <div>
-                    <div class="text-xs font-bold text-orange-800 mb-1.5 pl-1" id="lbl_q3"></div>
-                    <input type="text" id="rec_a3" placeholder="输入答案" class="w-full text-sm bg-white border border-slate-200 rounded-lg px-3 py-2.5 outline-none focus:border-orange-500 transition-all">
-                </div>
-            </div>
-            <div>
-                <input type="password" id="rec_new_pwd" placeholder="设置新登录密码" class="w-full bg-[#F8F9FA] border border-slate-200 rounded-xl px-4 py-3.5 focus:bg-white focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-none transition-all text-slate-800 font-medium">
-            </div>
-            <button onclick="submitRecover()" class="w-full bg-emerald-700 text-white font-bold py-3.5 rounded-xl hover:bg-emerald-800 shadow-lg shadow-emerald-900/20 transition-all mt-2 text-[15px] tracking-wider">验证并重置密码</button>
-        </div>
-    </div>
-
-    <div class="absolute bottom-6 z-10 text-[13px] font-medium text-slate-500 drop-shadow-sm tracking-wide">
-        © 2026 金牌卖家进销存系统
-    </div>
-
-    <script>
-        const CSRF_TOKEN = <?php echo json_encode(csrf_token(), JSON_UNESCAPED_SLASHES); ?>;
-
-        function toggleRecover(show) {
-            document.getElementById('loginPanel').style.display = show ? 'none' : 'block';
-            document.getElementById('recoverPanel').style.display = show ? 'flex' : 'none';
-            document.getElementById('rec_step1').style.display = 'flex';
-            document.getElementById('rec_step2').style.display = 'none';
+    const recovery = byId('recoverForm');
+    const questions = byId('rec_step2');
+    const user = byId('rec_user');
+    const submit = byId('recSubmit');
+    let pending = null;
+    function toggleRecover(show) {
+        pending?.abort();
+        pending = null;
+        showPassword(false);
+        password.value = '';
+        byId('loginPanel').hidden = show;
+        byId('recoverPanel').hidden = !show;
+        byId('recMessage').textContent = byId('loginMessage').textContent = '';
+        byId('loginMessage').classList.remove('success');
+        recovery.reset();
+        questions.hidden = questions.disabled = true;
+        byId('rec_step1').hidden = false;
+        user.disabled = submit.disabled = false;
+        submit.textContent = '下一步';
+        if (show) user.value = byId('access_username').value;
+        (show ? user : byId('access_username')).focus();
+    }
+    byId('forgot').addEventListener('click', () => toggleRecover(true));
+    byId('backToLogin').addEventListener('click', () => toggleRecover(false));
+    recovery.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (pending) return;
+        const reset = !questions.disabled;
+        const fd = new FormData();
+        fd.set('_csrf_token', form.elements._csrf_token.value);
+        fd.set('username', user.value.trim());
+        fd.set('api_action', reset ? 'reset_pwd' : 'get_q');
+        if (reset) {
+            for (let i=1; i<=3; i++) fd.set('a'+i, byId('rec_a'+i).value.trim());
+            fd.set('new_pwd', byId('rec_new_pwd').value);
         }
-
-        async function fetchQuestions() {
-            const u = document.getElementById('rec_user').value.trim();
-            if(!u) return alert("请输入用户名");
-            const fd = new FormData(); fd.append('_csrf_token', CSRF_TOKEN); fd.append('api_action', 'get_q'); fd.append('username', u);
-            const res = await fetch('', {method:'POST', body:fd}); const result = await res.json();
-            if(result.status === 'success') {
-                document.getElementById('lbl_q1').innerText = result.data.sec_q1;
-                document.getElementById('lbl_q2').innerText = result.data.sec_q2;
-                document.getElementById('lbl_q3').innerText = result.data.sec_q3;
-                document.getElementById('rec_step1').style.display = 'none';
-                document.getElementById('rec_step2').style.display = 'flex';
-            } else { alert(result.message); }
+        const request = pending = new AbortController();
+        submit.disabled = user.disabled = true;
+        byId('recMessage').textContent = '';
+        try {
+            const response = await fetch('login.php', {method:'POST', body:fd, signal:request.signal});
+            const result = await response.json();
+            if (pending !== request) return;
+            if (result.status !== 'success') {
+                byId('recMessage').textContent = result.message || '验证失败，请重试。';
+            } else if (!reset) {
+                for (let i=1; i<=3; i++) byId('lbl_q'+i).textContent = result.data['sec_q'+i];
+                byId('rec_step1').hidden = true;
+                questions.disabled = questions.hidden = false;
+                submit.textContent = '重置密码';
+                byId('rec_a1').focus();
+            } else {
+                byId('access_username').value = user.value.trim();
+                toggleRecover(false);
+                byId('loginMessage').classList.add('success');
+                byId('loginMessage').textContent = '密码已重置，请使用新密码登录。';
+                password.focus();
+            }
+        } catch (error) {
+            if (pending === request) byId('recMessage').textContent = '暂时无法连接，请重试。';
+        } finally {
+            if (pending === request) {
+                pending = null;
+                submit.disabled = false;
+                user.disabled = !questions.disabled;
+            }
         }
-
-        async function submitRecover() {
-            const fd = new FormData(); fd.append('_csrf_token', CSRF_TOKEN); fd.append('api_action', 'reset_pwd');
-            fd.append('username', document.getElementById('rec_user').value.trim());
-            fd.append('a1', document.getElementById('rec_a1').value.trim());
-            fd.append('a2', document.getElementById('rec_a2').value.trim());
-            fd.append('a3', document.getElementById('rec_a3').value.trim());
-            const newPwd = document.getElementById('rec_new_pwd').value;
-            if(!newPwd) return alert('新密码不能为空');
-            fd.append('new_pwd', newPwd);
-
-            const res = await fetch('', {method:'POST', body:fd}); const result = await res.json();
-            if(result.status === 'success') {
-                alert('密码重置成功！请使用新密码登录。'); window.location.reload();
-            } else { alert(result.message); }
-        }
+    });
     </script>
 </body>
 </html>

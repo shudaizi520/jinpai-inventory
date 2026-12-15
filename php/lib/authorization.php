@@ -76,6 +76,19 @@ function require_status_access(string $status, array $user, array $owner): void
     }
 }
 
+function inventory_history_condition(string $status, array $user, array $owner, bool $unlocked): string
+{
+    if (!in_array($status, ['SOLD', 'PARTS_SOLD'], true)) return '';
+    if (!$unlocked && !empty($owner[INVENTORY_STATUS_LOCKS[$status]])) {
+        return ' AND status_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)';
+    }
+    $months = (int) ($user['perm_history_view'] ?? 999);
+    if ((int) ($user['parent_id'] ?? 0) > 0 && $months > 0 && $months !== 999) {
+        return " AND status_date >= DATE_SUB(CURRENT_DATE(), INTERVAL $months MONTH)";
+    }
+    return '';
+}
+
 function inventory_workflow(string $status): string
 {
     if (in_array($status, INVENTORY_PART_STATUSES, true)) return 'parts';
@@ -95,15 +108,16 @@ function require_inventory_workflow_transition(string $source, string $target, b
     }
 }
 
-function require_financial_status_transition(array $owner, string $source, string $target, bool $unlocked): void
+/** Only an explicit purchase-cost edit can require a financial grant during a move. */
+function require_transfer_cost_authorization(array $owner, int $permission, array $existing, string $target, ?float $cost, bool $unlocked): void
 {
-    if ($source === $target || $unlocked) return;
-    foreach ([$source, $target] as $status) {
-        $lock = INVENTORY_STATUS_LOCKS[$status] ?? '';
-        if ($lock !== '' && (int) ($owner[$lock] ?? 0) === 1) {
-            throw new HttpException('涉及财务锁定仓库的流转，请先验证财务密码解锁。', 403, 'FINANCIAL_LOCKED');
-        }
-    }
+    $source = $existing['status'];
+    if ($source === $target || $cost === null || $permission !== 1 || $unlocked) return;
+    if (can_manage_financial_values($permission, $owner, [$source, $target], false)) return;
+    // Only compare against costs the user can already see.
+    if (can_manage_financial_values($permission, $owner, [$source], false)
+        && bounded_money($cost, '成本') === (float) $existing['cost_rmb']) return;
+    throw new HttpException('本次操作还修改了受保护的采购成本，请验证财务密码。', 403, 'FINANCIAL_LOCKED');
 }
 
 /** @param list<int> $ids Verified tenant item IDs, inside the tenant mutation lock. */
@@ -211,15 +225,23 @@ function bounded_text(mixed $value, string $label, int $maximum, bool $required 
     if ($required && $value === '') {
         throw new HttpException("{$label}不能为空。", 400);
     }
-    if (strlen($value) > $maximum) {
+    // Match utf8mb4 VARCHAR limits, including multi-byte characters and line breaks.
+    $length = strlen($value) > 4 * $maximum ? $maximum + 1 : preg_match_all('/./us', $value);
+    if ($length === false) {
+        throw new HttpException("{$label}包含无效字符。", 400);
+    }
+    if ($length > $maximum) {
         throw new HttpException("{$label}不能超过 {$maximum} 个字符。", 400);
     }
     return $value;
 }
 
-function bounded_money(mixed $value, string $label): float
+function bounded_money(mixed $value, string $label, bool $required = false): float
 {
     if ($value === '' || $value === null) {
+        if ($required) {
+            throw new HttpException("请填写{$label}，清零请输入 0。", 400);
+        }
         return 0.0;
     }
     if (!is_numeric($value)) {
@@ -234,7 +256,7 @@ function bounded_money(mixed $value, string $label): float
 
 function mask_financial_fields(array $row): array
 {
-    foreach (['cost_rmb', 'freight', 'collected_amount', 'profit'] as $field) {
+    foreach (['cost_rmb', 'profit'] as $field) {
         if (array_key_exists($field, $row)) {
             $row[$field] = '***';
         }
@@ -245,17 +267,6 @@ function mask_financial_fields(array $row): array
 /** @return array{cost_rmb:float,freight:float,collected_amount:float} */
 function financial_values_for_write(array $input, ?array $existing, bool $canEdit): array
 {
-    if ($canEdit) {
-        return [
-            'cost_rmb' => bounded_money($input['cost_rmb'] ?? 0, '成本'),
-            'freight' => bounded_money($input['freight'] ?? 0, '运费'),
-            'collected_amount' => bounded_money($input['collected_amount'] ?? 0, '收款金额'),
-        ];
-    }
-    if ($existing === null) {
-        return ['cost_rmb' => 0.0, 'freight' => 0.0, 'collected_amount' => 0.0];
-    }
-
     $oldQuantity = max(1, (int) ($existing['quantity'] ?? 1));
     $newQuantity = positive_int_input($input['quantity'] ?? 1, '数量', 100000);
     if (isset($input['status'], $existing['status'])
@@ -264,11 +275,14 @@ function financial_values_for_write(array $input, ?array $existing, bool $canEdi
         // Correcting a legacy computer count does not change its stored total cost.
         $oldQuantity = $newQuantity;
     }
-    return [
-        'cost_rmb' => bounded_money(((float) ($existing['cost_rmb'] ?? 0) / $oldQuantity) * $newQuantity, '成本'),
-        'freight' => bounded_money(((float) ($existing['freight'] ?? 0) / $oldQuantity) * $newQuantity, '运费'),
-        'collected_amount' => bounded_money(((float) ($existing['collected_amount'] ?? 0) / $oldQuantity) * $newQuantity, '收款金额'),
-    ];
+    // Unsubmitted amounts keep their original totals (or their unit price when resizing parts).
+    $result = [];
+    foreach (['cost_rmb'=>'成本', 'freight'=>'运费', 'collected_amount'=>'收款金额'] as $field => $label) {
+        $fallback = (float) ($existing[$field] ?? 0) / $oldQuantity * $newQuantity;
+        $result[$field] = bounded_money($field === 'cost_rmb' && !$canEdit
+            ? $fallback : ($input[$field] ?? $fallback), $label);
+    }
+    return $result;
 }
 
 function can_manage_financial_values(int $permission, array $owner, array $statuses, bool $unlocked): bool
@@ -291,7 +305,7 @@ function can_manage_financial_values(int $permission, array $owner, array $statu
 function require_sold_record_details(string $status, string $receiver, float $collectedAmount): void
 {
     if (in_array($status, ['SOLD', 'PARTS_SOLD'], true)
-        && ($receiver === '' || $collectedAmount <= 0)) {
+        && (trim($receiver) === '' || $collectedAmount <= 0)) {
         throw new HttpException('已售记录必须填写收货人和有效收款金额。', 400);
     }
 }

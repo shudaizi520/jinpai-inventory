@@ -7,13 +7,16 @@ const XLSX = require('../../php/assets/xlsx.full.min.js');
 const source = fs.readFileSync(path.join(__dirname, '../../php/index.php'), 'utf8');
 const save = source.slice(source.indexOf('function updateModalTotals('), source.indexOf('// --- 拆分出库模态框控制 ---'));
 
+const exportCode = source.slice(source.indexOf('function inventoryScaledAmount('), source.indexOf('function inventoryTotalFromUnit('))
+    + source.slice(source.indexOf('function exportToExcel('), source.indexOf('function updateDateTime('));
+
 for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
     test(`save marks ${cost === '***' ? 'masked' : 'visible'} financial fields for the correct retry behavior`, async () => {
         let payload;
         class BrowserFormData extends FormData {
             constructor() {
                 super();
-                // Disabled cost/freight inputs are absent; blank masked collected becomes zero.
+                // Cost can be absent while the editable receipt is blank.
                 for (const [key, value] of Object.entries({id: '3', status: 'CN_WH', quantity: '1', unit_collected: ''})) this.set(key, value);
             }
         }
@@ -25,11 +28,11 @@ for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
         vm.runInContext(`
             const INVENTORY_API_URL = 'api_inventory.php';
             let isFinanceUnlocked = false;
-            let currentData = [{id: 3, status: 'SOLD', cost_rmb: ${JSON.stringify(cost)}, freight: ${JSON.stringify(cost)}, collected_amount: ${JSON.stringify(cost)}}];
+            let currentData = [{id: 3, status: 'SOLD', cost_rmb: ${JSON.stringify(cost)}, freight: '25.00', collected_amount: '150.00'}];
             ${save}
         `, page);
         await vm.runInContext('saveItem({preventDefault(){}, target:{querySelector(){return null;}}})', page);
-        assert.equal(payload.get('preserve_finance'), expected);
+        assert.equal(payload.get('preserve_cost'), expected);
     });
 }
 
@@ -70,21 +73,32 @@ test('editing an odd-cent parts record keeps untouched totals and saves explicit
     assert.deepEqual(amounts(), ['90.00', '2.00', '0.00']);
 });
 
+test('resizing parts rounds half cents like dispatch and keeps untouched amounts', () => {
+    const total = vm.runInNewContext(save + '\ninventoryTotalFromUnit');
+    assert.equal(total('5.01', 1, '10.01', 2), 5.01);
+    assert.equal(total('5.01', 2, '10.01', 2), 10.01);
+    assert.equal(total('5.01', 3, '10.01', 2), 15.02);
+    assert.equal(total('5.00', 2, '10.01', 2), 10.00);
+    assert.equal(total('0.02', 2, '0.03', 2), 0.03);
+    assert.equal(total('0.29', 3), 0.87);
+});
+
 test('parts export passes exact totals through the spreadsheet read/write cycle', () => {
-    const exportFunction = source.slice(source.indexOf('function exportToExcel('), source.indexOf('function updateDateTime('));
+    const exportFunction = exportCode;
     let exported;
     vm.runInNewContext(exportFunction + '\nexportToExcel()', {
-        PERM_EXPORT: 1, PERM_FINANCE: 1, LOCK_TABS: {}, currentTab: 'PARTS', isFinanceUnlocked: true,
-        currentData: [{id: 27, row_version: 5, service_no: 'PART', status: 'PARTS', quantity: 3, cost_rmb: '100.00', freight: '2.00', collected_amount: '4.00'}],
+        inventoryListReady:true, currentSearchTerm:"", searchBox:{value:""}, PERM_EXPORT: 1, PERM_FINANCE: 1, LOCK_TABS: {}, currentTab: 'PARTS', isFinanceUnlocked: true,
+        currentData: [{id: 27, row_version: 5, service_no: 'PART', status: 'PARTS', quantity: 2, cost_rmb: '10.01', freight: '0.03', collected_amount: '4.00'}],
         XLSX: {...XLSX, writeFile(workbook) {
             const file = XLSX.write(workbook, {type: 'buffer', bookType: 'xlsx'});
             const reloaded = XLSX.read(file, {type: 'buffer'});
             [exported] = XLSX.utils.sheet_to_json(reloaded.Sheets[reloaded.SheetNames[0]]);
         }},
     });
-    assert.deepEqual([3, 100, 2, 4], [exported['数量'], exported['成本'], exported['运费'], exported['收款金额']]);
+    assert.deepEqual([2, 10.01, 0.03, 4], [exported['数量'], exported['成本'], exported['运费'], exported['收款金额']]);
     assert.deepEqual(['27', '5'], [exported['记录ID'], exported['记录版本']]);
-    assert.equal(exported['单件成本（参考）'], '33.33');
+    assert.equal(exported['单件成本（参考）'], '5.01');
+    assert.equal(exported['单件运费（参考）'], '0.02');
     assert.equal(exported['单件成本'], undefined);
 });
 
@@ -101,6 +115,40 @@ test('opening an older multi-unit computer reveals the quantity without resettin
     });
     assert.equal(fields.form_quantity.value, '3');
     assert.equal(fields.modal_qty_container.style.display, 'block');
+});
+
+test('downloaded template keeps example rows out of the import sheet', () => {
+    const code = source.slice(source.indexOf('function downloadTemplate('), source.indexOf('function handleExcelUpload('));
+    let wb;
+    const context = {PERM_DOWNLOAD_TPL: 1, XLSX: {...XLSX, writeFile(book) {
+        wb = XLSX.read(XLSX.write(book, {type:'buffer', bookType:'xlsx'}), {type:'buffer'});
+    }}};
+    const readRows = vm.runInNewContext(code + '\ndownloadTemplate(); readInventoryImportRows', context);
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    assert.equal(readRows(sheet).length, 0);
+    const [header] = XLSX.utils.sheet_to_json(sheet, {header: 1});
+    assert.ok(header.includes('服务编号') && header.includes('操作'));
+    assert.ok(!header.includes('入库日期'));
+    assert.ok(wb.Sheets['填写说明']);
+});
+
+test('a missing service number identifies the actual Excel row and stops the upload', async () => {
+    const code = source.slice(source.indexOf('function readInventoryImportRows('), source.indexOf('function exportToExcel('));
+    const wb = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet([['编号', '数量'], ['0', 1], [], [' ', 2]]);
+    XLSX.utils.book_append_sheet(wb, sheet, '导入');
+    const buffer = XLSX.write(wb, {type: 'array', bookType: 'xlsx'});
+    const input = {files: [{}]};
+    let reading, notice, submitted = false;
+    vm.runInNewContext(code + '\nhandleExcelUpload({target: input})', {
+        XLSX, input, alert(message) { notice = message; },
+        FileReader: class { readAsArrayBuffer() { reading = this.onload({target: {result: buffer}}); } },
+        submitInventoryMutation() { submitted = true; },
+    });
+    await reading;
+    assert.match(notice, /第 4 行缺少服务编号/);
+    assert.equal(submitted, false);
+    assert.equal(input.disabled, false);
 });
 
 test('Excel upload preserves padded identifiers and reuses the request ID after an unknown result', async () => {
@@ -177,4 +225,39 @@ test('inventory forms show only the appropriate warehouse options each time they
     vm.runInContext("editItem({status: 'REPAIR_DONE', quantity: 1})", page);
     assert.deepEqual(available(), ['REPAIR', 'REPAIR_DONE']);
     assert.equal(fields.get('form_status').value, 'REPAIR_DONE');
+});
+
+test('a restricted spreadsheet includes freight and receipts without costs or profit', () => {
+    const fn = exportCode;
+    let exported;
+    vm.runInNewContext(fn + '\nexportToExcel()', {
+        inventoryListReady:true, currentSearchTerm:"", searchBox:{value:""}, PERM_EXPORT:1, PERM_FINANCE:0, LOCK_TABS:{PARTS_SOLD:1}, currentTab:'PARTS_SOLD', isFinanceUnlocked:false,
+        currentData:[{id:1,row_version:1,service_no:'SSD',status:'PARTS_SOLD',quantity:2,cost_rmb:'***',profit:'***',freight:'5.60',collected_amount:'80.50'}],
+        XLSX:{...XLSX,writeFile(wb){ [exported]=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]); }},
+    });
+    assert.ok('售出日期' in exported);
+    assert.equal(exported['运费'], 5.6);
+    assert.equal(exported['收款金额'], 80.5);
+    assert.equal(exported['单件运费（参考）'],'2.80');
+    assert.equal(exported['单件收款金额（参考）'],'40.25');
+    assert.equal(Object.keys(exported).some(key=>/利润|成本/.test(key)),false);
+});
+
+test('export does not use the previous warehouse or a pending search', () => {
+    const fn = exportCode;
+    for (const ready of [false, true]) {
+        let message;
+        vm.runInNewContext(fn + '\nexportToExcel()', {
+            inventoryListReady: ready, currentSearchTerm: '', searchBox: {value: ready ? 'new' : ''},
+            PERM_EXPORT: 1, currentData: [{service_no: 'previous'}], alert(text) { message = text; },
+        });
+        assert.match(message, /加载/);
+    }
+});
+
+test('import accepts the sold and repair labels from the inventory tabs', () => {
+    const fn = source.slice(source.indexOf('function readInventoryImportRows('), source.indexOf('function handleExcelUpload('));
+    const worksheet = XLSX.utils.aoa_to_sheet([['状态'],['已售出'],[' 维修中 '],['已售配件'],['其他']]);
+    const rows = vm.runInNewContext(fn + '\nreadInventoryImportRows(worksheet)', {worksheet, XLSX});
+    assert.deepEqual(Array.from(rows, row => row['状态']), ['已售', '售后维修', '已售配件', '其他']);
 });

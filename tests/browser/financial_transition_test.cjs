@@ -8,7 +8,7 @@ const verify = source.slice(source.indexOf('function verifyLock('), source.index
 const start = source.indexOf('// Inventory mutation unlock/retry');
 const mutation = start < 0 ? '' : source.slice(start, source.indexOf('// End inventory mutation unlock/retry', start));
 
-function pageFor(code = 'FINANCIAL_LOCKED') {
+function pageFor(code = 'FINANCIAL_LOCKED', finance = 1) {
     let writes = 0, locked = true;
     const page = vm.createContext({
         setTimeout() {}, alert() {},
@@ -23,7 +23,7 @@ function pageFor(code = 'FINANCIAL_LOCKED') {
         relockFinance: async () => { locked = true; return new Response(JSON.stringify({status: 'success'})); },
     });
     vm.runInContext(`
-        const PERM_FINANCE = 0;
+        const PERM_FINANCE = ${finance};
         let currentTab = 'CN_WH', currentLockCallback = null, currentLockFailCallback = null;
         let financialMutationInFlight = false, isFinanceUnlocked = false;
         ${verify}
@@ -40,7 +40,7 @@ function pageFor(code = 'FINANCIAL_LOCKED') {
     };
 }
 
-test('an inventory-only employee can authorize a locked transition without opening finance', async () => {
+test('an authorized cost change can be verified without opening financial display', async () => {
     const page = pageFor();
     const result = page.run("submitInventoryMutation('api_inventory.php', {method: 'POST', body: 'original-request'})");
     await new Promise(setImmediate);
@@ -91,4 +91,34 @@ test('a second pending mutation cannot replace the first password prompt', async
     assert.equal(page.run('currentLockCallback'), originalCallback);
     page.run('currentLockFailCallback()');
     await first;
+});
+
+test('inventory-only staff never receive a cost verification prompt', async () => {
+    const page = pageFor('FINANCIAL_LOCKED', 0);
+    const response = await page.run("submitInventoryMutation('api_inventory.php', {method: 'POST'})");
+    assert.equal(response.status, 403);
+    assert.equal(page.run('currentLockCallback'), null);
+    assert.equal(page.writes(), 1);
+});
+
+test('single and batch sales only submit a status change', async () => {
+    const requests = [];
+    const page = vm.createContext({
+        FormData, currentTab:'CN_WH', statusFlow:{CN_WH:{next:'SOLD'}},
+        currentData:[{id:7, receiver:'buyer', collected_amount:'135.00', cost_rmb:'***'}],
+        document:{querySelectorAll:()=>[{value:'7', checked:true}], getElementById:()=>null},
+        apiFetch:async (_, {body})=>{ requests.push(body); return {json:async()=>({status:'success'})}; },
+        INVENTORY_API_URL:'api_inventory.php', rowVersionFor:()=>1, versionMapFor:()=>'{"7":1}',
+        sysConfirm:async()=>true, loadData(){},
+    });
+    const single = source.slice(source.indexOf('async function updateStatus('),source.indexOf('async function deleteItem('));
+    const batch = source.slice(source.indexOf('async function executeBatchMove('),source.indexOf('async function executeBatchDelete('));
+    vm.runInContext(single + batch, page);
+    await page.updateStatus(7,'SOLD');
+    await page.executeBatchMove();
+    assert.deepEqual(requests.map(body=>body.get('action')), ['update_status','batch_update_status']);
+    requests.forEach(body=>{
+        assert.equal(body.get('status'),'SOLD');
+        assert.equal(body.has('cost_rmb'),false);
+    });
 });
