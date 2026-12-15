@@ -50,7 +50,7 @@ window.inventoryDrafts = (() => {
             form.prepend(label);
         }
         label.textContent = text;
-        label.style.color = warning ? '#b42332' : '#52657c';
+        label.style.color = warning ? 'var(--ws-red)' : 'var(--ws-dim)';
     }
 
     function flush() {

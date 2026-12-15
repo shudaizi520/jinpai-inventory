@@ -49,6 +49,7 @@ if ($registrationClosed) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?php echo $initialSetup ? '初始化管理员' : '注册'; ?> - 金牌卖家进销存</title>
+    <script src="assets/theme.js?v=1"></script>
     <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
     <script src="assets/tailwindcss.js"></script>
     <style>
@@ -59,10 +60,11 @@ if ($registrationClosed) {
         ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     </style>
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.4">
 </head>
 <body class="access-page">
     <div class="access-box registration-box">
+        <div class="theme-picker"></div>
         <div class="text-center mb-8">
             <div class="flex justify-center mb-3">
                 <img src="assets/inventory-logo.svg?v=20261215.3" alt="金牌卖家进销存" class="w-11 h-11">

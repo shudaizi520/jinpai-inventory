@@ -184,11 +184,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>登录 - 金牌卖家进销存</title>
+    <script src="assets/theme.js?v=1"></script>
     <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.4">
 </head>
 <body class="access-page sign-in">
     <main class="login-shell">
+        <div class="theme-picker"></div>
         <div class="login-brand">
             <div class="login-name">
                 <img width="40" height="40" src="assets/inventory-logo.svg?v=20261215.3" alt="">

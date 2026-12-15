@@ -88,6 +88,7 @@ if ($is_initial_admin) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>金牌卖家 Workstation</title>
+    <script src="assets/theme.js?v=1"></script>
     <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
     <script src="assets/tailwindcss.js"></script>
     <script src="assets/xlsx.full.min.js"></script>
@@ -95,16 +96,16 @@ if ($is_initial_admin) {
         html, body { -webkit-user-select: auto !important; -moz-user-select: auto !important; -ms-user-select: auto !important; user-select: auto !important; }
         table, th, td, tr, tbody, thead, span, p, div { -webkit-user-select: text !important; -moz-user-select: text !important; -ms-user-select: text !important; user-select: text !important; cursor: text; }
         button, a, input[type="checkbox"], label, .tab-btn, .cursor-pointer, [onclick], button *, a *, label *, .tab-btn *, .cursor-pointer *, [onclick] * { -webkit-user-select: none !important; -moz-user-select: none !important; -ms-user-select: none !important; user-select: none !important; cursor: pointer !important; }
-        :root { --ws-red:#b51624; --ws-line:#e2e8f0; --ws-edge:clamp(16px,2vw,32px); }
-        body { background:#f1f5f9; overflow:hidden; height:100vh; height:100dvh; display:flex; flex-direction:column; font-family:Geist,system-ui,sans-serif; }
-        .ws-head, .ws-main { color:#1e293b; font-size:14px; line-height:20px; font-variant-numeric:tabular-nums; }
+        :root { --ws-edge:clamp(16px,2vw,32px); }
+        body { background:var(--ws-canvas); overflow:hidden; height:100vh; height:100dvh; display:flex; flex-direction:column; font-family:Geist,system-ui,sans-serif; }
+        .ws-head, .ws-main { color:var(--ws-ink); font-size:14px; line-height:20px; font-variant-numeric:tabular-nums; }
         .ws-head, .ws-head h1, .ws-account, .ws-user, .ws-head nav, .ws-head nav button, .ws-bar, .ws-tabs, .ws-tools, .ws-search, .ws-files, .ws-add, .ws-footer, #wsTotals { display:flex; align-items:center; gap:12px; }
-        .ws-head { flex:none; gap:32px; padding:0 var(--ws-edge); background:white; border-bottom:1px solid var(--ws-line); position:relative; z-index:20; }
+        .ws-head { flex:none; gap:32px; padding:0 var(--ws-edge); background:var(--ws-surface); border-bottom:1px solid var(--ws-line); position:relative; z-index:20; }
         .ws-icon { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
         .ws-head h1 { font-size:20px; line-height:28px; font-weight:700; white-space:nowrap; }
         .ws-head h1::after { content:""; height:24px; border-right:1px solid var(--ws-line); margin-left:20px; }
         .ws-head nav { gap:32px; }
-        .ws-head nav button { position:relative; gap:8px; height:68px; padding:0 4px; font-size:16px; line-height:24px; font-weight:500; color:#475569; white-space:nowrap; }
+        .ws-head nav button { position:relative; gap:8px; height:68px; padding:0 4px; font-size:16px; line-height:24px; font-weight:500; color:var(--ws-text); white-space:nowrap; }
         .ws-head nav .ws-icon { width:20px; height:20px; }
         .ws-head nav button:hover, .ws-head nav [aria-pressed=true] { color:var(--ws-red); }
         .ws-head nav [aria-pressed=true] { font-weight:600; }
@@ -112,41 +113,41 @@ if ($is_initial_admin) {
         .ws-account { margin-left:auto; gap:24px; }
         .ws-user { gap:8px; padding:4px; border-radius:8px; }
         .ws-user span { max-width:12vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .ws-user:hover, .ws-files:hover { background:#f8fafc; }
+        .ws-user:hover, .ws-files:hover { background:var(--ws-soft); }
         .ws-main { display:flex; flex:1; min-height:0; padding:24px var(--ws-edge) 16px; }
-        .ws-panel { display:flex; flex-direction:column; min-width:0; width:100%; background:white; border:1px solid var(--ws-line); border-radius:16px; overflow:hidden; }
+        .ws-panel { display:flex; flex-direction:column; min-width:0; width:100%; background:var(--ws-surface); border:1px solid var(--ws-line); border-radius:16px; overflow:hidden; }
         .ws-bar { flex:none; padding:16px; justify-content:space-between; gap:16px; }
         .ws-bar button, .ws-menu button { white-space:nowrap; font-weight:500; }
-        .ws-tabs { background:#f1f5f9; padding:4px; border-radius:10px; gap:4px; }
+        .ws-tabs { background:var(--ws-canvas); padding:4px; border-radius:10px; gap:4px; }
         .ws-tabs:not(:has(button:not([hidden]))) { visibility:hidden; }
-        .ws-tabs button { padding:8px 16px; border-radius:6px; color:#475569; }
+        .ws-tabs button { padding:8px 16px; border-radius:6px; color:var(--ws-text); }
         .ws-tabs button:hover { color:var(--ws-red); }
-        .ws-tabs .active { background:white; color:var(--ws-red); font-weight:600; box-shadow:0 1px 4px #1e293b1c; }
-        .ws-search, .ws-files, .ws-add { border:1px solid var(--ws-line); height:40px; border-radius:8px; gap:8px; padding:0 12px; justify-content:center; color:#475569; }
-        .ws-search { width:clamp(16rem,22vw,24rem); color:#64748b; }
-        .ws-search:focus-within { border-color:var(--ws-red); box-shadow:0 0 0 3px #b5162412; }
-        .ws-search input { width:100%; min-width:0; outline:none; color:#1e293b; }
-        .ws-search input::placeholder { color:#64748b; }
+        .ws-tabs .active { background:var(--ws-surface); color:var(--ws-red); font-weight:600; box-shadow:0 1px 4px #1e293b1c; }
+        .ws-search, .ws-files, .ws-add { border:1px solid var(--ws-line); height:40px; border-radius:8px; gap:8px; padding:0 12px; justify-content:center; color:var(--ws-text); }
+        .ws-search { width:clamp(16rem,22vw,24rem); color:var(--ws-dim); }
+        .ws-search:focus-within { border-color:var(--ws-red); box-shadow:0 0 0 3px var(--ws-ring); }
+        .ws-search input { width:100%; min-width:0; outline:none; color:var(--ws-ink); }
+        .ws-search input::placeholder { color:var(--ws-dim); }
         .ws-search kbd { border:1px solid var(--ws-line); font:12px/16px system-ui; padding:0 4px; border-radius:4px; }
         .ws-search:focus-within kbd, .ws-search:has(input:not(:placeholder-shown)) kbd { display:none; }
         .ws-files .ws-icon:last-child { width:16px; height:16px; }
-        .ws-tools .ws-add { padding:0 16px; background:var(--ws-red); border-color:transparent; color:white; font-weight:600; }
-        .ws-add:hover { background:#8b0000; }
-        .ws-menu { position:fixed; z-index:30; background:white; border-radius:12px; border:1px solid var(--ws-line); box-shadow:0 8px 24px #1e293b1a; padding:4px; min-width:10rem; }
-        .ws-menu button { display:flex; align-items:center; gap:12px; width:100%; padding:12px; border-radius:8px; background:white; color:#475569; font:500 14px/20px system-ui; white-space:nowrap; }
-        .ws-menu button:hover, .ws-row button:hover, .ws-menu .ws-delete { color:var(--ws-red); background:#f8fafc; }
+        .ws-tools .ws-add { padding:0 16px; background:var(--ws-button); border-color:transparent; color:white; font-weight:600; }
+        .ws-add:hover { background:var(--ws-button-hover); }
+        .ws-menu { position:fixed; z-index:30; background:var(--ws-surface); border-radius:12px; border:1px solid var(--ws-line); box-shadow:0 8px 24px #1e293b1a; padding:4px; min-width:10rem; }
+        .ws-menu button { display:flex; align-items:center; gap:12px; width:100%; padding:12px; border-radius:8px; background:var(--ws-surface); color:var(--ws-text); font:500 14px/20px system-ui; white-space:nowrap; }
+        .ws-menu button:hover, .ws-row button:hover, .ws-menu .ws-delete { color:var(--ws-red); background:var(--ws-soft); }
         .ws-row { display:flex; justify-content:center; align-items:center; gap:4px; }
-        .ws-row > button { padding:8px; border-radius:6px; color:#475569; }
-        .ws-scroll th { background:#f8fafc; font-weight:500; color:#475569; border-block:1px solid var(--ws-line); padding:12px; }
+        .ws-row > button { padding:8px; border-radius:6px; color:var(--ws-text); }
+        .ws-scroll th { background:var(--ws-soft); font-weight:500; color:var(--ws-text); border-block:1px solid var(--ws-line); padding:12px; }
         .ws-scroll td:not([colspan]) { height:56px; padding:8px 12px; }
-        .ws-scroll tbody tr:hover,.ws-scroll tbody tr:has(:checked) { background:#f8fafc; }
+        .ws-scroll tbody tr:hover,.ws-scroll tbody tr:has(:checked) { background:var(--ws-soft); }
         .ws-scroll .ws-details { display:none; }
-        .ws-empty { display:flex; align-items:center; flex-direction:column; gap:8px; padding:clamp(32px,14vh,160px) 16px; color:#64748b; font-weight:400; }
+        .ws-empty { display:flex; align-items:center; flex-direction:column; gap:8px; padding:clamp(32px,14vh,160px) 16px; color:var(--ws-dim); font-weight:400; }
         .ws-empty svg { width:160px; fill:none; stroke-linejoin:round; stroke-linecap:round; }
-        .ws-empty h2 { color:#1e293b; font:600 18px/28px system-ui; margin-top:16px; }
+        .ws-empty h2 { color:var(--ws-ink); font:600 18px/28px system-ui; margin-top:16px; }
         .ws-empty button { color:var(--ws-red); padding:8px 12px; font-weight:500; }
-        .ws-footer { justify-content:space-between; flex-wrap:wrap; color:#64748b; border-top:1px solid var(--ws-line); padding:16px 24px; }
-        .ws-footer b { color:#1e293b; font-weight:600; }
+        .ws-footer { justify-content:space-between; flex-wrap:wrap; color:var(--ws-dim); border-top:1px solid var(--ws-line); padding:16px 24px; }
+        .ws-footer b { color:var(--ws-ink); font-weight:600; }
         #wsTotals { flex-wrap:wrap; gap:16px; }
         #wsTotals button { color:var(--ws-red); }
         .periods small { grid-column:1/-1; color:var(--ws-dim); font-size:12px; }
@@ -154,7 +155,7 @@ if ($is_initial_admin) {
         #returnFields label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:10px 0; }
         #returnFields label[hidden] { display:none; }
         #returnFields input { width:110px; padding:7px 10px; border-radius:8px; border:1px solid var(--ws-line); text-align:right; }
-        #returnPreview { display:block; white-space:pre-line; font-weight:600; padding:10px; border-radius:8px; background:#f1f5f9; }
+        #returnPreview { display:block; white-space:pre-line; font-weight:600; padding:10px; border-radius:8px; background:var(--ws-canvas); }
         #batchReturnRows, #sourceOptions { overflow-y:auto; max-height:34dvh; }
         #batchReturnRows label { padding:6px 0; border-bottom:1px solid var(--ws-line); }
         #batchReturnRows input { flex:none; }
@@ -164,7 +165,7 @@ if ($is_initial_admin) {
         #sourceOptions input { accent-color:var(--ws-red); flex:none; }
         #sysConfirmBox { max-height:95dvh; overflow-y:auto; overflow-wrap:anywhere; }
         #batchSaleGaps:not(:empty) { display:flex; flex:0 0 100%; flex-wrap:wrap; gap:6px; max-height:18dvh; overflow:auto; }
-        #batchSaleGaps button { max-width:100%; padding:5px 10px; border-radius:7px; border:1px solid #fecaca; background:white; color:#9f1239; text-align:left; overflow-wrap:anywhere; }
+        #batchSaleGaps button { max-width:100%; padding:5px 10px; border-radius:7px; border:1px solid var(--ws-accent-line); background:var(--ws-surface); color:var(--ws-red); text-align:left; overflow-wrap:anywhere; }
         #batchSaleGaps button:hover { border-color:currentColor; }
         #statsSummaryPanel { max-height:30dvh; }
         .ws-main [hidden] { display:none !important; }
@@ -214,16 +215,16 @@ if ($is_initial_admin) {
             #tableBody .ws-code { display:block; grid-area:1/2; }
             #tableBody .ws-date { display:block; grid-area:2/2; text-align:left; font-size:12px; }
             #tableBody .ws-value { display:grid; grid-area:1/3; }
-            #tableBody .ws-value::before { content:attr(data-label); font-size:12px; font-weight:400; color:#64748b; }
+            #tableBody .ws-value::before { content:attr(data-label); font-size:12px; font-weight:400; color:var(--ws-dim); }
             #tableBody .ws-operation { display:block; grid-area:2/3; }
             #tableBody .ws-row { justify-content:flex-end; }
             #tableBody .ws-row > button { padding:4px; }
             #tableBody .ws-index { display:block; grid-area:2/1; }
             .ws-index span { display:none; }
-            .ws-index .ws-details { display:block; color:#475569; padding:4px 0; }
+            .ws-index .ws-details { display:block; color:var(--ws-text); padding:4px 0; }
             .ws-details[aria-expanded=true] svg { transform:rotate(180deg); }
             #tableBody tr:has([aria-expanded=true].ws-details) td[data-label]:not(.ws-value) { display:flex; grid-column:2/-1; gap:8px; justify-content:space-between; text-align:right; }
-            #tableBody td[data-label]:not(.ws-value)::before { content:attr(data-label); white-space:nowrap; color:#64748b; }
+            #tableBody td[data-label]:not(.ws-value)::before { content:attr(data-label); white-space:nowrap; color:var(--ws-dim); }
             .ws-empty { padding:24px 8px; }
             .ws-empty svg { width:96px; }
             #paginationPanel { flex-wrap:wrap; gap:8px; }
@@ -246,19 +247,19 @@ if ($is_initial_admin) {
         ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
             .draft-status { grid-column:1/-1; font-size:13px; line-height:1.5; margin:0 0 8px }
-        #draftConflict { margin:auto; width:min(440px,92vw); padding:24px; border:0; border-radius:14px; color:#24334a; font-size:14px }
+        #draftConflict { margin:auto; width:min(440px,92vw); padding:24px; border:0; border-radius:14px; color:var(--ws-ink); font-size:14px }
         #draftConflict::backdrop { background:#0f172a66 }
         #draftConflict h3 { font-size:17px; font-weight:600; margin-bottom:10px }
-        #draftConflict pre { margin:16px 0; padding:12px; background:#f6f8fc; white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit }
+        #draftConflict pre { margin:16px 0; padding:12px; background:var(--ws-soft); white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit }
         #draftConflict form { display:flex; gap:20px; justify-content:flex-end }
-        #auditDetail { margin:auto; width:min(460px,94vw); max-height:90dvh; overflow:auto; border:0; border-radius:16px; padding:22px; color:#24334a; font-size:14px }
+        #auditDetail { margin:auto; width:min(460px,94vw); max-height:90dvh; overflow:auto; border:0; border-radius:16px; padding:22px; color:var(--ws-ink); font-size:14px }
         #auditDetail::backdrop { background:#0f172a66 }
         #auditDetail h3 { font-size:17px; font-weight:600; overflow-wrap:anywhere }
-        #auditDetail p { margin:6px 0 16px; color:#64748b }
+        #auditDetail p { margin:6px 0 16px; color:var(--ws-dim) }
         #auditDetail dl div { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--ws-line) }
         #auditDetail dd { font-variant-numeric:tabular-nums; text-align:right; overflow-wrap:anywhere }
     </style>
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.4">
 </head>
 <body data-draft-owner="<?= (int) $owner_id ?>-<?= (int) $currentUser['id'] ?>" class="text-slate-800 antialiased selection:bg-[#8B0000] selection:text-white">
     <script>
@@ -359,15 +360,15 @@ if ($is_initial_admin) {
         function renderTabLockScreen() {
             window.inventoryDrafts?.flush();
             document.body.innerHTML = `
-                <div class="ws-locked" style="display:flex; height:100vh; width:100vw; background:#f8fafc; align-items:center; justify-content:center; flex-direction:column; font-family:sans-serif;">
-                    <svg style="width:64px; height:64px; color:#cbd5e1; margin-bottom:16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
-                    <h2 style="color:#334155;margin-bottom:10px;font-size:20px">工作台已锁定</h2>
+                <div class="ws-locked" style="display:flex; height:100vh; width:100vw; background:var(--ws-soft); align-items:center; justify-content:center; flex-direction:column; font-family:sans-serif;">
+                    <svg style="width:64px; height:64px; margin-bottom:16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                    <h2 style="color:var(--ws-ink);margin-bottom:10px;font-size:20px">工作台已锁定</h2>
                     <p id="unlock_note" role="status" style="font-size:14px;margin-bottom:20px">请输入当前账号的登录密码继续。</p>
                     <form id="unlock_form" onsubmit="event.preventDefault(); unlockTab()" style="width:280px;max-width:100%">
                         <input type="password" id="unlock_pwd" autocomplete="current-password" aria-label="登录密码" aria-describedby="unlock_note" required placeholder="登录密码" style="width:100%;margin-bottom:12px">
                         <button type="submit" id="unlock_submit" style="width:100%;color:white;padding:10px;border-radius:8px;font-size:14px;font-weight:600">验证密码并解锁</button>
                     </form>
-                    <a id="unlock_login" href="login.php" style="padding:12px;color:#475569;font-size:14px;text-decoration:underline;text-underline-offset:4px">切换账号</a>
+                    <a id="unlock_login" href="login.php" style="padding:12px;color:var(--ws-text);font-size:14px;text-decoration:underline;text-underline-offset:4px">切换账号</a>
                 </div>
             `;
             document.getElementById('unlock_pwd').focus();
@@ -513,6 +514,7 @@ if ($is_initial_admin) {
         </nav>
         <div class="ws-account">
             <div class="hidden lg:flex items-center gap-2 text-slate-500"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4m8-4v4"/></svg><time id="widget_datetime"></time></div>
+            <div class="theme-picker"></div>
             <div class="relative" id="userMenuContainer">
                 <button type="button" class="ws-user" aria-label="账号菜单" onclick="document.getElementById('userMenu').classList.toggle('hidden')">
                     <?php if($is_sub_account): ?>
@@ -3499,6 +3501,6 @@ if ($is_initial_admin) {
         <button class="ui-primary">保留并关闭</button>
     </form>
 </dialog>
-<script src="assets/inventory-drafts.js?v=20261215.3"></script>
+<script src="assets/inventory-drafts.js?v=20261215.4"></script>
 </body>
 </html>

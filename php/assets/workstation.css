@@ -1,6 +1,13 @@
 /* Inventory workspace and account screens */
 :root {
+    --ws-canvas: #f1f5f9;
+    --ws-surface: #fff;
+    --ws-input-line: #cbd5e1;
     --ws-red: #b51624;
+    --ws-button: #b51624;
+    --ws-button-hover: #8b0000;
+    --ws-ring: #b5162412;
+    --ws-accent-line: #fecdd3;
     --ws-line: #e2e8f0;
     --ws-ink: #1e293b;
     --ws-text: #475569;
@@ -8,6 +15,25 @@
     --ws-soft: #f8fafc;
     --ws-pink: #fff1f2;
     --ws-shadow: 0 16px 48px #1e293b1c;
+}
+/* The bright accent is for text and focus. Solid buttons need a deeper red under white text. */
+:root[data-theme="dark"] {
+    --ws-canvas: #0e141e;
+    --ws-surface: #171f2c;
+    --ws-soft: #202c3d;
+    --ws-line: #2e3b4e;
+    --ws-input-line: #45566e;
+    --ws-ink: #edf2fa;
+    --ws-text: #c4d0df;
+    --ws-dim: #9eafc5;
+    --ws-red: #ff8997;
+    --ws-pink: #392433;
+    --ws-button: #c82942;
+    --ws-button-hover: #d9314b;
+    --ws-ring: #ff899724;
+    --ws-accent-line: #894357;
+    --ws-shadow: 0 18px 56px #03071159;
+    background:var(--ws-canvas);
 }
 body, body.access-page {
     font-family: Geist, system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
@@ -27,9 +53,9 @@ body button:not(:disabled):active { transform:translateY(1px) }
 body input.custom-checkbox {
     appearance:none;display:inline-grid;place-items:center;vertical-align:middle;
     width:16px;height:16px;flex:0 0 16px;margin:0;padding:0;
-    border:1px solid #94a3b8;border-radius:4px;background:white;
+    border:1px solid #94a3b8;border-radius:4px;background:var(--ws-surface);
 }
-body input.custom-checkbox:is(:checked,:indeterminate) { border-color:var(--ws-red);background:var(--ws-red) }
+body input.custom-checkbox:is(:checked,:indeterminate) { border-color:var(--ws-red);background:var(--ws-button) }
 body input.custom-checkbox:checked::after {
     content:"";width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;
     transform:translateY(-1px) rotate(45deg);
@@ -48,9 +74,9 @@ body input.custom-checkbox:indeterminate::after { content:"";width:8px;height:2p
 .ws-scroll td:not([colspan]) { overflow-wrap:anywhere }
 .ws-scroll td.ws-code { white-space:normal;max-width:16rem }
 .ws-row button { font-size:14px;line-height:20px;font-weight:500 }
-.ws-menu button.ws-delete { background:white;color:var(--ws-red) }
+.ws-menu button.ws-delete { background:var(--ws-surface);color:var(--ws-red) }
 .ws-menu button.ws-delete:hover { background:var(--ws-pink) }
-#wsLock { font-weight:500;color:var(--ws-text);background:white }
+#wsLock { font-weight:500;color:var(--ws-text);background:var(--ws-surface) }
 #wsLock:hover { color:var(--ws-red);background:var(--ws-pink);border-color:transparent }
 #statsSummaryPanel { padding:0 16px 12px;border:0 }
 .periods { position:relative;display:flex;gap:8px;overflow-x:auto;padding:2px;scrollbar-width:thin }
@@ -60,13 +86,13 @@ body input.custom-checkbox:indeterminate::after { content:"";width:8px;height:2p
     border-radius:8px;color:var(--ws-text);font-weight:500;
 }
 .periods button:hover { background:var(--ws-soft) }
-.periods button[aria-pressed=true] { background:var(--ws-pink);border-color:#fecdd3;color:var(--ws-red) }
+.periods button[aria-pressed=true] { background:var(--ws-pink);border-color:var(--ws-accent-line);color:var(--ws-red) }
 .periods span+span { text-align:right;font-weight:400;font-size:12px;color:var(--ws-dim) }
 .periods strong { grid-column:1/-1;font-size:14px;font-weight:600 }
 #batchActionPanel { margin:0 16px 12px;border-radius:8px;min-height:40px }
 #batchActionPanel span.text-slate-300,#batchActionPanel > div { display:none }
 #batchActionPanel button { font-weight:500;white-space:nowrap }
-#paginationPanel { background:white;border-top:0;padding-top:0 }
+#paginationPanel { background:var(--ws-surface);border-top:0;padding-top:0 }
 #sysToast { max-width:calc(100vw - 32px);width:max-content;overflow-wrap:anywhere }
 
 /* Reusable form controls and dialog frames */
@@ -74,11 +100,11 @@ body [role=dialog] { padding:16px;font-size:14px;line-height:20px;backdrop-filte
 body .modal-enter {
     max-height:calc(100dvh - 32px);min-width:0;overflow:hidden;
     display:flex;flex-direction:column;border:1px solid var(--ws-line);
-    box-shadow:var(--ws-shadow);border-radius:16px;background:white;
+    box-shadow:var(--ws-shadow);border-radius:16px;background:var(--ws-surface);
 }
 .modal-enter > :first-child {
     display:flex;justify-content:space-between;align-items:center;flex:none;
-    gap:12px;padding:16px 24px;background:white;border-bottom:1px solid var(--ws-line);
+    gap:12px;padding:16px 24px;background:var(--ws-surface);border-bottom:1px solid var(--ws-line);
     box-shadow:none;
 }
 .modal-enter > :last-child { min-height:0;overflow:auto;overscroll-behavior:contain }
@@ -90,14 +116,14 @@ body .modal-enter {
 .modal-enter label { color:var(--ws-text) }
 .modal-enter label:not(:has(input[type=checkbox])) { cursor:default !important }
 body :is(.modal-enter,.access-box,.ws-locked) :is(input:not([type=checkbox],[type=hidden]),select) {
-    min-width:0;height:40px;padding:8px 12px;background:white;
+    min-width:0;height:40px;padding:8px 12px;background:var(--ws-surface);
     font-size:14px;font-weight:400;line-height:20px;letter-spacing:normal;
-    border:1px solid #cbd5e1;border-radius:8px;color:var(--ws-ink);
+    border:1px solid var(--ws-input-line);border-radius:8px;color:var(--ws-ink);
     box-shadow:none;outline:none;
 }
 body :is(.modal-enter,.access-box) input::placeholder { color:var(--ws-dim);font-weight:400;letter-spacing:normal }
 body :is(.modal-enter,.access-box,.ws-locked) :is(input:not([type=checkbox]),select):focus {
-    border-color:var(--ws-red);box-shadow:0 0 0 3px #b5162412;
+    border-color:var(--ws-red);box-shadow:0 0 0 3px var(--ws-ring);
 }
 body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft);color:var(--ws-dim);border-color:var(--ws-line) }
 .modal-enter button, #sysConfirm button {
@@ -108,12 +134,12 @@ body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft
 .modal-enter button[aria-label="关闭"] {
     width:32px;min-height:32px;padding:4px;flex:none;background:transparent;color:var(--ws-dim);
 }
-.modal-enter button[aria-label="关闭"]:hover { color:var(--ws-ink);background:#f1f5f9 }
+.modal-enter button[aria-label="关闭"]:hover { color:var(--ws-ink);background:var(--ws-canvas) }
 .modal-enter :is(button[type=submit],button.ui-primary,button.text-white:not(.bg-red-600)),.access-box button.text-white,.access-box a.text-white {
-    background:var(--ws-red);font-weight:600;color:white;
+    background:var(--ws-button);font-weight:600;color:white;
 }
-.modal-enter :is(button[type=submit],button.ui-primary,button.text-white):hover,.access-box :is(button,a).text-white:hover { background:#8b0000 }
-.modal-enter button[onclick^="close"]:not([aria-label]) { background:white;border:1px solid var(--ws-line);color:var(--ws-text) }
+.modal-enter :is(button[type=submit],button.ui-primary,button.text-white):hover,.access-box :is(button,a).text-white:hover { background:var(--ws-button-hover) }
+.modal-enter button[onclick^="close"]:not([aria-label]) { background:var(--ws-surface);border:1px solid var(--ws-line);color:var(--ws-text) }
 .modal-enter button[onclick^="close"]:not([aria-label]):hover { background:var(--ws-soft) }
 #batchEditForm > div:not(.hidden):has(input) { display:grid;grid-template-columns:16px 6rem minmax(0,1fr);gap:12px }
 #batchEditForm label { width:auto;font-size:14px;white-space:nowrap;cursor:pointer !important }
@@ -139,14 +165,14 @@ body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft
 #settingsContent > :last-child { overflow:hidden }
 .settings-nav {
     display:flex;flex-direction:column;gap:4px;flex:0 0 12rem;
-    padding:16px 12px;overflow:auto;background:white;border-right:1px solid var(--ws-line);
+    padding:16px 12px;overflow:auto;background:var(--ws-surface);border-right:1px solid var(--ws-line);
 }
 .settings-nav .set-tab-btn { justify-content:flex-start;gap:12px;padding:12px 16px;color:var(--ws-text);flex:none }
 .settings-nav .set-tab-btn:hover { background:var(--ws-soft) }
 .settings-nav .set-tab-btn[aria-pressed=true] { color:var(--ws-red);background:var(--ws-pink);font-weight:600 }
 .settings-body { min-width:0;flex:1;padding:24px;background:var(--ws-soft);overflow-y:auto;overscroll-behavior:contain }
 .settings-body .settings-section {
-    margin:0;background:white;border:1px solid var(--ws-line);border-radius:12px;padding:24px;
+    margin:0;background:var(--ws-surface);border:1px solid var(--ws-line);border-radius:12px;padding:24px;
 }
 .settings-body .settings-section+.settings-section { margin-top:16px }
 .settings-section h4,.settings-section h4 span { font-weight:600;font-size:16px;line-height:24px }
@@ -154,7 +180,7 @@ body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft
     display:flex;align-items:center;justify-content:space-between;
     gap:12px;margin:0 0 16px;padding:0;border:0;flex-wrap:wrap;
 }
-.settings-section h4 button { color:var(--ws-text);font-size:14px;padding:4px 8px;min-height:32px;background:white;border:1px solid var(--ws-line) }
+.settings-section h4 button { color:var(--ws-text);font-size:14px;padding:4px 8px;min-height:32px;background:var(--ws-surface);border:1px solid var(--ws-line) }
 .settings-section h4 button:hover { color:var(--ws-red);background:var(--ws-soft) }
 .settings-section .settings-field { display:grid;grid-template-columns:7rem minmax(0,1fr);gap:12px;align-items:center }
 .settings-section .settings-field span { font-weight:500 }
@@ -201,18 +227,18 @@ body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft
 /* Sign-in, registration and recovery */
 body.access-page {
     display:flex;flex-direction:column;align-items:center;justify-content:center;
-    gap:24px;background:#f1f5f9;min-height:100dvh;margin:0;padding:32px 16px;
+    gap:24px;background:var(--ws-canvas);min-height:100dvh;margin:0;padding:32px 16px;
     font-size:14px;line-height:20px;
 }
 .access-box {
     width:min(100%,26rem);padding:32px;border-radius:16px;
-    border:1px solid var(--ws-line);background:white;box-shadow:var(--ws-shadow);
+    border:1px solid var(--ws-line);background:var(--ws-surface);box-shadow:var(--ws-shadow);
 }
 .access-box.registration-box { width:min(100%,34rem) }
 .access-box h2 { font-size:24px;line-height:32px;font-weight:600;color:var(--ws-ink);letter-spacing:normal }
 .access-box h3 { color:var(--ws-ink);font-size:14px;font-weight:600;letter-spacing:normal }
 .access-box img { width:48px;height:48px }
-.access-box > .text-center:first-child { margin-bottom:24px }
+.registration-box > .theme-picker + .text-center { margin-bottom:24px }
 .access-box label { display:block;margin-bottom:8px;color:var(--ws-text);font-weight:500 }
 .access-box form, .access-box .grid { gap:16px }
 .access-box .grid > div { min-width:0 }
@@ -229,9 +255,10 @@ body.access-page {
 .access-box .text-slate-400 :is(a,button):hover,.access-box button.text-slate-400:hover { color:var(--ws-red) }
 .access-page footer { color:var(--ws-dim);font-size:12px;line-height:16px }
 .ws-locked { padding:24px;text-align:center;overflow:auto }
+.ws-locked > svg { color:var(--ws-input-line) }
 .ws-locked :is(input,button) { max-width:100% }
 .ws-locked p { color:var(--ws-dim) !important }
-.ws-locked button { background:var(--ws-red) !important }
+.ws-locked button { background:var(--ws-button) !important }
 @media(max-width:72rem) {
     .ws-tools:has(#wsLock:not([hidden])) .ws-search { width:12rem }
     .ws-tools .ws-files,.ws-tools .ws-add { padding-inline:12px }
@@ -307,12 +334,12 @@ body.access-page {
 
 /* Sign-in and account recovery use native controls, independent of the inventory table styles. */
 .sign-in,.sign-in * { box-sizing:border-box }
-body.sign-in { background:#f1f5f9;gap:24px }
+body.sign-in { background:var(--ws-canvas);gap:24px }
 .sign-in [hidden],.login-message:empty { display:none }
 .sign-in :is(h1,p,fieldset) { padding:0;margin:0;border:none }
 .login-shell {
     display:grid;grid-template-columns:1fr 1fr;align-items:stretch;
-    background:white;border:1px solid var(--ws-line);border-radius:24px;
+    background:var(--ws-surface);border:1px solid var(--ws-line);border-radius:24px;
     box-shadow:var(--ws-shadow);overflow:hidden;width:min(100%,58rem);min-height:32rem;
 }
 .login-brand {
@@ -322,7 +349,7 @@ body.sign-in { background:#f1f5f9;gap:24px }
 .login-name,.login-modules { display:flex;align-items:center }
 .login-name { padding:0 40px;font-size:20px;line-height:28px;gap:12px;font-weight:600 }
 .login-name img { flex:none }
-.login-name span { font-size:14px;font-weight:400;color:var(--ws-text);border-left:1px solid #cbd5e1;line-height:16px;padding-left:12px }
+.login-name span { font-size:14px;font-weight:400;color:var(--ws-text);border-left:1px solid var(--ws-input-line);line-height:16px;padding-left:12px }
 .login-art { width:100%;height:auto;max-width:30rem;align-self:center }
 .login-modules { justify-content:center;gap:16px;color:var(--ws-text) }
 .login-modules i { width:4px;height:4px;background:#94a3b8;border-radius:50% }
@@ -340,20 +367,20 @@ body.sign-in { background:#f1f5f9;gap:24px }
 }
 .login-content :is(button:not(.login-action,.login-eye),a):hover { text-decoration:underline;text-underline-offset:4px }
 .login-content input {
-    background:white;border:1px solid #cbd5e1;border-radius:8px;color:var(--ws-ink);
+    background:var(--ws-surface);border:1px solid var(--ws-input-line);border-radius:8px;color:var(--ws-ink);
     font:inherit;font-size:16px;height:48px;width:100%;padding:0 12px;min-width:0;
 }
 .login-field input { padding-left:44px }
 #access_password { padding-right:44px }
-.login-content input:focus { outline:0;border-color:var(--ws-red);box-shadow:0 0 0 3px #b5162412 }
+.login-content input:focus { outline:0;border-color:var(--ws-red);box-shadow:0 0 0 3px var(--ws-ring) }
 .login-content input::placeholder { color:var(--ws-dim);font-size:14px }
 .login-field svg { stroke:currentColor;width:20px;height:20px;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.6 }
 .login-field > svg { position:absolute;left:16px;color:var(--ws-dim);pointer-events:none }
 .login-field:focus-within > svg,.login-field .login-eye:hover { color:var(--ws-red) }
 .login-field .login-eye { display:grid;place-items:center;position:absolute;right:4px;width:40px;height:40px;color:var(--ws-dim);border-radius:8px }
 .login-eye[aria-pressed=false] .eye-slash { display:none }
-.login-content .login-action { background:var(--ws-red);color:white;border-radius:8px;padding:12px;font-size:16px;line-height:24px;font-weight:600;margin-top:4px }
-.login-content .login-action:hover { background:#8b0000 }
+.login-content .login-action { background:var(--ws-button);color:white;border-radius:8px;padding:12px;font-size:16px;line-height:24px;font-weight:600;margin-top:4px }
+.login-content .login-action:hover { background:var(--ws-button-hover) }
 .login-content .login-message { color:var(--ws-red);overflow-wrap:anywhere }
 .login-content .login-message.success { color:#047857 }
 .login-content small { display:block;color:var(--ws-text);font-size:12px;margin-top:4px }
@@ -361,7 +388,7 @@ body.sign-in { background:#f1f5f9;gap:24px }
 .login-content .login-register a { white-space:nowrap }
 @media(max-width:50rem) {
     .login-shell { display:block;width:min(100%,27rem);min-height:0;border-radius:16px }
-    .login-brand { background:white;padding:32px 0 0 }
+    .login-brand { background:var(--ws-surface);padding:32px 0 0 }
     .login-name { padding:0 32px }
     .login-art,.login-modules { display:none }
     .login-content { padding:32px }
@@ -372,4 +399,94 @@ body.sign-in { background:#f1f5f9;gap:24px }
     .login-name { padding:0 24px;gap:8px }
     .login-name span { padding-left:8px }
     .login-content { padding:24px }
+}
+
+/* Shared appearance control. The popup is out of flow so the workbench never shifts. */
+.theme-picker { position:relative; flex:none; width:36px; height:36px; z-index:2 }
+.theme-picker button {
+    display:flex; align-items:center; gap:10px; border:0; padding:0;
+    font-size:14px; font-weight:500; line-height:20px; color:var(--ws-text); background:transparent; border-radius:8px;
+}
+.theme-picker svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
+.theme-picker > button { width:100%; height:100%; justify-content:center }
+.theme-picker > button svg { width:20px; height:20px }
+.theme-picker button:hover,.theme-picker > button[aria-expanded=true] { background:var(--ws-soft); color:var(--ws-ink) }
+#themeOptions {
+    position:absolute; top:calc(100% + 8px); right:0; width:164px; box-sizing:border-box;
+    padding:5px; border:1px solid var(--ws-line); border-radius:12px;
+    background:var(--ws-surface); box-shadow:var(--ws-shadow);
+}
+#themeOptions button { width:100%; padding:10px; font-size:14px; font-weight:500; line-height:20px }
+#themeOptions svg:last-child { width:16px; margin-left:auto; visibility:hidden }
+#themeOptions button[aria-pressed=true] { background:var(--ws-pink); color:var(--ws-red) }
+#themeOptions button[aria-pressed=true] svg:last-child { visibility:visible }
+.ws-account { gap:14px }
+.login-shell,.registration-box { position:relative }
+.access-page .theme-picker { position:absolute; right:16px; top:16px }
+@media(max-width:50rem) {
+    .sign-in .theme-picker { top:34px; right:24px }
+    .ws-account { gap:6px }
+}
+@media(max-width:26rem) {
+    .sign-in .theme-picker { top:26px; right:16px }
+}
+@media(max-width:23rem) {
+    .login-name span { display:none }
+    .ws-head .ws-user { gap:4px }
+    .ws-account { gap:2px }
+}
+
+/* Inventory, accounting and status colors used by dynamically generated utility classes. */
+[data-theme=dark] .bg-white { background:var(--ws-surface) }
+[data-theme=dark] :is(.bg-slate-50, .bg-slate-100), [data-theme=dark] #tableHead { background:var(--ws-soft) }
+[data-theme=dark] :is(.border-slate-100, .border-slate-200), [data-theme=dark] #tableBody > tr { border-color:var(--ws-line) }
+[data-theme=dark] :is(.text-slate-300, .text-slate-400, .text-slate-500) { color:var(--ws-dim) }
+[data-theme=dark] :is(.text-slate-600, .text-slate-700) { color:var(--ws-text) }
+[data-theme=dark] :is(.text-slate-800, .modal-enter h3) { color:var(--ws-ink) }
+[data-theme=dark] :is(.text-red-500, .text-red-600, .text-red-700, .text-\[\#8B0000\], .text-\[\#b51624\]) { color:var(--ws-red) }
+[data-theme=dark] :is(.bg-red-100, .bg-red-50) { background:var(--ws-pink) }
+[data-theme=dark] :is(.border-red-100, .border-red-200) { border-color:var(--ws-accent-line) }
+[data-theme=dark] :is(.text-emerald-500, .text-emerald-700, .text-emerald-800, .login-message.success) { color:#56dcaf }
+[data-theme=dark] .bg-emerald-50 { background:#11332f; border-color:#226550 }
+[data-theme=dark] :is(.text-indigo-600, .text-indigo-700) { color:#b0bbff }
+[data-theme=dark] .ws-head { background:#151d29 }
+[data-theme=dark] .ws-tabs .active { background:#30394c; box-shadow:0 1px 4px #060c1670 }
+[data-theme=dark] .ws-search { background:#111925; border-color:var(--ws-input-line) }
+[data-theme=dark] .ws-search input { background:transparent }
+[data-theme=dark] .ws-search:focus-within { border-color:var(--ws-red) }
+[data-theme=dark] .ws-menu { box-shadow:var(--ws-shadow) }
+[data-theme=dark] #batchActionPanel button:hover { color:var(--ws-red); text-decoration:underline; text-underline-offset:4px }
+[data-theme=dark] #tableBody tr:nth-child(even) { background:#1a2432 }
+[data-theme=dark] #tableBody tr:hover { background:#243245 }
+[data-theme=dark] #tableBody tr:has(.row-checkbox:checked) { background:var(--ws-pink) }
+[data-theme=dark] #tableBody .ws-row .ws-menu button:hover,
+[data-theme=dark] :is(#userMenu,#pageControls) button:hover { background:var(--ws-soft); color:var(--ws-red) }
+[data-theme=dark] .ws-empty svg [fill="#f1f5f9"] { fill:var(--ws-canvas) }
+[data-theme=dark] .ws-empty svg [fill="#f8fafc"] { fill:var(--ws-input-line) }
+[data-theme=dark] .ws-empty svg :is([fill="#e2e8f0"],[fill="#cbd5e1"]) { fill:#596b84 }
+[data-theme=dark] :is(.modal-enter, .access-box, .login-shell, .ws-locked, #returnFields) :is(input:not([type=checkbox],[type=hidden]),select) {
+    background:#111925; border-color:var(--ws-input-line); color:var(--ws-ink);
+}
+[data-theme=dark] body .modal-enter input:not([type=checkbox]):disabled { background:var(--ws-soft); color:var(--ws-dim) }
+[data-theme=dark] body :is(.modal-enter,.access-box,.login-shell,.ws-locked,#returnFields) :is(input:not([type=checkbox]),select):focus {
+    border-color:var(--ws-red); box-shadow:0 0 0 3px var(--ws-ring); outline:none;
+}
+[data-theme=dark] input::placeholder { color:var(--ws-dim) }
+[data-theme=dark] :is(#auditDetail,#draftConflict) { color:var(--ws-ink); background:var(--ws-surface); border:1px solid var(--ws-line) }
+[data-theme=dark] :is([role=dialog],#sysConfirm), [data-theme=dark] dialog::backdrop { background:#030913a8 }
+[data-theme=dark] #sysConfirmBox { border:1px solid var(--ws-line) }
+[data-theme=dark] #sysConfirmOk, [data-theme=dark] .modal-enter .bg-red-600 { background:var(--ws-button) }
+[data-theme=dark] #sysConfirmOk:hover, [data-theme=dark] .modal-enter .bg-red-600:hover { background:var(--ws-button-hover) }
+[data-theme=dark] #sysConfirmCancel { background:var(--ws-surface); border:1px solid var(--ws-input-line) }
+[data-theme=dark] #sysConfirmCancel:hover { border-color:var(--ws-text) }
+[data-theme=dark] .ws-locked > svg { color:var(--ws-dim) }
+[data-theme=dark] .login-brand { background:linear-gradient(150deg,#243449,#152233) }
+[data-theme=dark] .login-art {
+    filter:brightness(.86) saturate(.9);
+    mask-image:radial-gradient(ellipse 54% 53% at center,black 78%,transparent);
+}
+[data-theme=dark] ::-webkit-scrollbar-thumb { background:var(--ws-input-line) }
+[data-theme=dark] ::-webkit-scrollbar-thumb:hover { background:#607691 }
+@media(max-width:50rem) {
+    [data-theme=dark] .login-brand { background:var(--ws-surface) }
 }
