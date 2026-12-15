@@ -70,7 +70,8 @@ test('fresh database migration is complete and idempotent', function (): void {
         }
         assert_same('invite', $pdo->query("SELECT setting_value FROM app_settings WHERE setting_key='registration_mode'")->fetchColumn());
         assert_same('pending', $pdo->query("SELECT setting_value FROM app_settings WHERE setting_key='initial_admin_setup'")->fetchColumn());
-        assert_same(4, (int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn());
+        assert_true(in_array('inventory_sale_adjustments', $tables, true));
+        assert_same(6, (int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn());
     });
 });
 
@@ -287,7 +288,7 @@ test('interrupted fresh migration retains pending administrator setup on retry',
 
         assert_same(0, (int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn());
         assert_same('pending', $pdo->query("SELECT setting_value FROM app_settings WHERE setting_key='initial_admin_setup'")->fetchColumn());
-        assert_same(4, (int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn());
+        assert_same(6, (int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn());
     });
 });
 

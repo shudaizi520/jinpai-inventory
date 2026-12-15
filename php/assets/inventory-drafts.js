@@ -13,6 +13,8 @@ window.inventoryDrafts = (() => {
         batch_collected_amount:'chk_batch_collected_amount',
     };
     let timer, editor, pending = Promise.resolve();
+    // A failed return request closes the dialog. Keep its unsynced edits in this tab.
+    const deferred = new Map();
     let restoring = false;
 
     async function request(op, slot, draft) {
@@ -59,6 +61,7 @@ window.inventoryDrafts = (() => {
         const revision = current.revision;
         current.dirty = false;
         pending = pending.then(() => request('put', current.slot, snapshot)).then(() => {
+            if (revision === current.revision) deferred.delete(current.slot);
             if (editor === current && revision === current.revision) notice(current.form, '草稿已暂存 24 小时，取消编辑将清除草稿。');
         }).catch(() => {
             if (editor !== current || revision !== current.revision) return;
@@ -72,6 +75,7 @@ window.inventoryDrafts = (() => {
         // The lock screen replaces the DOM. Keep failed edits in memory until the new login
         // can confirm their write, instead of reloading a stale server copy.
         await pending;
+        if (!await syncDeferred('resume')) return false;
         const current = editor;
         if (!current?.dirty) return true;
         clearTimeout(timer);
@@ -99,15 +103,24 @@ window.inventoryDrafts = (() => {
         const field = event.target;
         const form = field.form;
         const formId = form?.getAttribute('id');
-        if (!['itemForm','dispatchForm','batchEditForm'].includes(formId) || inventoryScreenLocked()) return;
+        if (!['itemForm','dispatchForm','batchEditForm','returnFields'].includes(formId) || inventoryScreenLocked()) return;
         if (field.type === 'hidden' || !field.id || field.disabled) return;
+        if (formId === 'returnFields' && form.dataset.fixed) {
+            // The quantity editor already owns the draft while its confirmation is open.
+            const expense = byId('form_return_expense');
+            expense.value = field.value;
+            changed({target:expense});
+            return;
+        }
         if (!editor) {
             const mode = formId === 'dispatchForm' ? 'dispatch' : formId === 'batchEditForm' ? 'batch'
+                : formId === 'returnFields' ? (form.dataset.saleId ? 'return' : 'batchReturn')
                 : byId('form_id').value ? 'edit' : 'new';
             const versions = {};
             if (mode === 'edit') versions[byId('form_id').value] = Number(byId('form_row_version').value);
             if (mode === 'dispatch') versions[byId('dispatch_id').value] = Number(byId('dispatch_row_version').value);
-            if (mode === 'batch') {
+            if (mode === 'return') versions[form.dataset.saleId] = rowVersionFor(form.dataset.saleId);
+            if (mode === 'batch' || mode === 'batchReturn') {
                 for (const cb of document.querySelectorAll('.row-checkbox:checked')) versions[cb.value] = rowVersionFor(cb.value);
             }
             const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
@@ -138,7 +151,8 @@ window.inventoryDrafts = (() => {
         const box = byId('draftConflict');
         const labels = {service_no:'编号',status:'状态',batch_no:'批次',config_desc:'配置',config:'配置',
             quantity:'数量',qty:'出库数量',remarks:'备注',receiver:'收货人',unit_freight:'运费',freight:'运费',
-            unit_collected:'收款',collected_amount:'收款',unit_cost:'成本',cost:'成本'};
+            unit_collected:'收款',collected_amount:'收款',unit_cost:'成本',cost:'成本',
+            returnQty:'退回数量',returnExpense:'退货费用',return_expense:'退货费用'};
         box.querySelector('pre').textContent = Object.entries(data.fields).map(([field, value]) =>
             (labels[field.replace(/^(form|dispatch|batch)_/, '')] || field) + '　' + (value || '（留空）')).join('\n');
         box.showModal();
@@ -150,6 +164,8 @@ window.inventoryDrafts = (() => {
         restoring = true;
         resume.disabled = true;
         try {
+            await pending;
+            if (!await syncDeferred('put')) throw new Error('退回草稿尚未同步');
             const result = await request('get', slot);
             if (inventoryScreenLocked() || activeSlot() !== slot) return true;
             if (result.needs_unlock) {
@@ -182,12 +198,15 @@ window.inventoryDrafts = (() => {
             if (mode === 'new') openModal();
             if (mode === 'edit') editItemById(ids[0]);
             if (mode === 'dispatch') openDispatchModalById(ids[0]);
-            if (mode === 'batch') {
+            if (mode === 'return') returnInventory(Number(ids[0]));
+            if (mode === 'batch' || mode === 'batchReturn') {
                 for (const cb of document.querySelectorAll('.row-checkbox')) cb.checked = ids.includes(cb.value);
                 checkSelection();
-                openBatchEditModal();
+                if (mode === 'batch') openBatchEditModal();
+                else executeBatchMove();
             }
-            const form = byId(mode === 'batch' ? 'batchEditForm' : mode === 'dispatch' ? 'dispatchForm' : 'itemForm');
+            const form = byId(mode === 'batch' ? 'batchEditForm' : mode === 'dispatch' ? 'dispatchForm'
+                : ['return','batchReturn'].includes(mode) ? 'returnFields' : 'itemForm');
             for (const [id, value] of Object.entries(fields)) {
                 const field = byId(id);
                 if (!field || field.form !== form) continue;
@@ -200,9 +219,11 @@ window.inventoryDrafts = (() => {
                 if (!field.disabled) field.value = value;
             }
             if (form.getAttribute('id') === 'itemForm') toggleModalFields();
+            if (mode === 'return') byId('returnQty').oninput();
+            if (mode === 'batchReturn') byId('batchReturnRows').oninput();
             editor = {slot, data, form, dirty:false};
             resume.hidden = true;
-            notice(form, '已恢复上次编辑，请核对后保存。取消编辑将清除草稿。');
+            notice(form, fields.form_return_expense ? '已恢复编辑，点保存可核对退货费用。' : '已恢复上次编辑，请核对后提交。取消会清除草稿。');
             return true;
         } catch {
             if (inventoryScreenLocked()) return true;
@@ -216,11 +237,34 @@ window.inventoryDrafts = (() => {
     }
     for (const name of ['input','change']) document.addEventListener(name, changed);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-    window.addEventListener('online', () => {
-        if (!inventoryScreenLocked()) return flush();
+    window.addEventListener('online', async () => {
+        if (inventoryScreenLocked()) return;
+        await flush();
+        await syncDeferred('put');
     });
     window.addEventListener('pagehide', flush);
     resume.onclick = () => restore();
     byId('draftDiscard').onclick = () => { discard(); byId('draftConflict').close(); };
-    return {restore, flush, syncAfterUnlock, close(form) { if (editor?.form.getAttribute('id') === form) discard(); }};
+    async function syncDeferred(op) {
+        for (const [slot, data] of deferred) {
+            try {
+                await request(op, slot, data);
+                deferred.delete(slot);
+            } catch {
+                return false;
+            }
+        }
+        return true;
+    }
+    function deferReturn() {
+        if (editor?.form.getAttribute('id') !== 'returnFields') return;
+        deferred.set(editor.slot, editor.data);
+        // Include the last edit even if an earlier autosave is still in flight.
+        editor.dirty = true;
+        flush();
+        editor.form.querySelector('.draft-status')?.remove();
+        editor = null;
+        resume.hidden = false;
+    }
+    return {restore, flush, syncAfterUnlock, deferReturn, close(form) { if (editor?.form.getAttribute('id') === form) discard(); }};
 })();

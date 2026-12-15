@@ -6,6 +6,7 @@ require_once __DIR__ . '/lib/auth.php';
 require_once __DIR__ . '/lib/authorization.php';
 require_once __DIR__ . '/lib/inventory_consistency.php';
 require_once __DIR__ . '/lib/audit.php';
+require_once __DIR__ . '/lib/inventory_returns.php';
 require_once __DIR__ . '/lib/registration.php';
 
 header('Content-Type: application/json');
@@ -92,6 +93,18 @@ try {
         require_once __DIR__ . '/lib/inventory_drafts.php';
         echo json_encode(['status'=>'success'] + inventory_draft_request($pdo, $currUser, $ownerData, $_POST));
     }
+    elseif ($action === 'part_sources') {
+        if (!$perm_edit) throw new HttpException('没有编辑权限。', 403);
+        require_status_access('PARTS_SOLD', $currUser, $ownerData);
+        require_status_access('PARTS', $currUser, $ownerData);
+        $history = inventory_history_condition('PARTS_SOLD', $currUser, $ownerData, financial_session_is_unlocked($currUser, $ownerData));
+        $query = $pdo->prepare("SELECT * FROM inventory_items WHERE id=? AND user_id=? AND status='PARTS_SOLD' $history");
+        $query->execute([positive_int_input($_GET['id'] ?? $_POST['id'] ?? null,'记录编号'), $owner_id]);
+        $sale = $query->fetch(PDO::FETCH_ASSOC);
+        if (!$sale || $sale['part_origin_id']) throw new HttpException('当前销售记录无法另选来源。',409);
+        require_expected_version($sale, positive_int_input($_GET['row_version'] ?? $_POST['row_version'] ?? null,'记录版本'));
+        echo json_encode(['status'=>'success','data'=>matching_part_stock($pdo, $owner_id, $sale, false)]);
+    }
     elseif ($action === 'list_audit_events') {
         if ($parent_id > 0) throw new HttpException('员工账号无权查看操作日志。', 403);
         $page = positive_int_input($_GET['page'] ?? 1, '页码', 100000);
@@ -101,14 +114,18 @@ try {
         $allowed = allowed_statuses($currUser, $ownerData);
         foreach ($auditData['events'] as &$event) {
             if (($event['entity_type'] ?? '') !== 'inventory') continue;
+            // The same cost may appear on both sides of a transfer.
+            $statuses = array_filter([$event['before_json']['status'] ?? null, $event['after_json']['status'] ?? null]);
+            $canView = !array_diff($statuses, $allowed)
+                && can_manage_financial_values($perm_finance, $ownerData, $statuses, $unlocked);
             foreach (['before_json', 'after_json'] as $snapshotField) {
                 $snapshot = $event[$snapshotField] ?? null;
                 if (!is_array($snapshot)) continue;
+                unset($snapshot['sale_basis_qty'], $snapshot['sale_basis_amount']);
                 $status = (string) ($snapshot['status'] ?? '');
-                $canView = in_array($status, $allowed, true)
-                    && can_manage_financial_values($perm_finance, $ownerData, [$status], $unlocked);
-                if (!$canView) $event[$snapshotField] = mask_financial_fields($snapshot);
+                $event[$snapshotField] = $canView ? $snapshot : mask_financial_fields($snapshot);
                 if (!in_array($status, $allowed, true)) {
+                    $event['return_expense'] = null;
                     foreach (['freight', 'collected_amount'] as $key) $event[$snapshotField][$key] = '***';
                 }
             }
@@ -172,21 +189,39 @@ try {
         $date_condition = inventory_history_condition($status, $currUser, $ownerData, $unlocked);
 
         $summary = ['tc' => 0, 'tf' => 0, 'total_count' => 0, 'tp' => 0, 'years' => [], 'months' => []];
-        $baseWhere = "WHERE status = ? AND user_id = ?" . $date_condition;
+        $where = "WHERE status = ? AND user_id = ?" . $date_condition;
+        $params = [$status, $owner_id];
 
-        $stmtTotalStats = $pdo->prepare("SELECT SUM(quantity) as total_count, SUM(cost_rmb) as tc, SUM(freight) as tf, SUM(collected_amount - cost_rmb - freight) as tp FROM inventory_items $baseWhere");
-        $stmtTotalStats->execute([$status, $owner_id]);
+        if ($keyword !== '') {
+            $where .= " AND (service_no LIKE ? ESCAPE '!' OR receiver LIKE ? ESCAPE '!' OR batch_no LIKE ? ESCAPE '!' OR config_desc LIKE ? ESCAPE '!' OR remarks LIKE ? ESCAPE '!' OR status_date LIKE ? ESCAPE '!')";
+            $kw = '%' . strtr($keyword, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            array_push($params, $kw, $kw, $kw, $kw, $kw, $kw);
+        }
+
+        // Keep all matching periods available when navigating between months.
+        $periodWhere = $where;
+        $periodParams = $params;
+        if ($dateFilter !== '') {
+            $df = str_replace(['年', '月'], ['-', ''], $dateFilter);
+            $where .= " AND status_date LIKE ?";
+            $params[] = "$df%";
+        }
+
+        $stmtTotalStats = $pdo->prepare("SELECT COUNT(*) as record_count, SUM(quantity) as total_count, SUM(cost_rmb) as tc, SUM(freight) as tf, SUM(collected_amount - cost_rmb - freight) as tp FROM inventory_items $where");
+        $stmtTotalStats->execute($params);
         $totalStats = $stmtTotalStats->fetch(PDO::FETCH_ASSOC);
 
-        if ($totalStats && $totalStats['total_count'] > 0) {
+        $filteredTotal = (int)$totalStats['record_count'];
+        if ($filteredTotal > 0) {
             $summary['total_count'] = (int)$totalStats['total_count'];
             $summary['tc'] = (float)$totalStats['tc'];
             $summary['tf'] = (float)$totalStats['tf'];
             $summary['tp'] = (float)$totalStats['tp'];
+        }
 
-            // ⚡ 性能提升：改用原生截取，避开日期格式化函数导致的全表扫索引失效
-            $stmtGroup = $pdo->prepare("SELECT LEFT(status_date, 4) as y, LEFT(status_date, 7) as m, SUM(quantity) as c, SUM(collected_amount - cost_rmb - freight) as p FROM inventory_items $baseWhere GROUP BY m, y ORDER BY m DESC");
-            $stmtGroup->execute([$status, $owner_id]);
+        if ($filteredTotal > 0 || $dateFilter !== '') {
+            $stmtGroup = $pdo->prepare("SELECT LEFT(status_date, 4) as y, LEFT(status_date, 7) as m, SUM(quantity) as c, SUM(collected_amount - cost_rmb - freight) as p FROM inventory_items $periodWhere GROUP BY m, y ORDER BY m DESC");
+            $stmtGroup->execute($periodParams);
 
             while ($row = $stmtGroup->fetch(PDO::FETCH_ASSOC)) {
                 $yKey = $row['y'] ? $row['y'] . '年' : '历史未知年';
@@ -202,24 +237,9 @@ try {
             }
         }
 
-        $where = $baseWhere;
-        $params = [$status, $owner_id];
-
-        if ($keyword !== '') {
-            $where .= " AND (service_no LIKE ? ESCAPE '!' OR receiver LIKE ? ESCAPE '!' OR batch_no LIKE ? ESCAPE '!' OR config_desc LIKE ? ESCAPE '!' OR remarks LIKE ? ESCAPE '!' OR status_date LIKE ? ESCAPE '!')";
-            $kw = '%' . strtr($keyword, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
-            array_push($params, $kw, $kw, $kw, $kw, $kw, $kw);
+        if (in_array($status, ['SOLD','PARTS_SOLD'], true)) {
+            apply_sale_adjustments($pdo, $summary, $periodWhere, $periodParams, $dateFilter);
         }
-
-        if ($dateFilter !== '') {
-            $df = str_replace(['年', '月'], ['-', ''], $dateFilter);
-            $where .= " AND status_date LIKE ?";
-            $params[] = "$df%";
-        }
-
-        $stmtTotal = $pdo->prepare("SELECT COUNT(id) FROM inventory_items $where");
-        $stmtTotal->execute($params);
-        $filteredTotal = $stmtTotal->fetchColumn();
 
         $orderBy = ($status === 'SOLD' || $status === 'REPAIR' || $status === 'REPAIR_DONE' || $status === 'PARTS_SOLD') ? "ORDER BY status_date DESC, status_timestamp DESC, id DESC" : "ORDER BY status_date ASC, status_timestamp ASC, id ASC";
         $stmt = $pdo->prepare("SELECT *, (collected_amount - cost_rmb - freight) as profit FROM inventory_items $where $orderBy LIMIT $limit OFFSET $offset");
@@ -264,11 +284,22 @@ try {
         $new_status = (string) ($_POST['status'] ?? '');
         require_status_access($new_status, $currUser, $ownerData);
         with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $ids, $versions, $new_status, $currUser, $ownerData, $owner_id): void {
+        $expenses = $_POST['return_expenses'] ?? [];
+        if (!is_array($expenses)) $expenses = is_string($expenses) ? json_decode($expenses, true) : null;
+        if (!is_array($expenses) || array_diff(array_keys($expenses), $ids)) {
+            throw new HttpException('退货费用与所选记录不匹配。',400);
+        }
         $batchItems = load_tenant_items($pdo, $ids, $owner_id, true);
         foreach ($batchItems as $batchItem) {
             require_status_access((string) $batchItem['status'], $currUser, $ownerData);
             require_expected_version($batchItem, $versions[(int) $batchItem['id']]);
+            $key = (int)$batchItem['id'];
+            if (array_key_exists($key, $expenses)) {
+                if (!in_array($batchItem['status'], ['SOLD','PARTS_SOLD'], true)) throw new HttpException('仅退回操作可填费用。',400);
+                $expenses[$key] = return_expense($expenses[$key]);
+            }
             require_inventory_workflow_transition($batchItem['status'], $new_status, allowPartsReturn: true);
+            if ($batchItem['status'] === $new_status) throw new HttpException('记录已在目标仓库。', 409);
             inventory_quantity($batchItem['quantity'], $new_status);
             require_sold_record_details($new_status, (string) $batchItem['receiver'], (float) $batchItem['collected_amount']);
         }
@@ -283,7 +314,7 @@ try {
             $beforeById = [];
             foreach ($batchItems as $beforeItem) $beforeById[(int) $beforeItem['id']] = $beforeItem;
             foreach ($updatedItems as $afterItem) {
-                record_audit_event($pdo, $owner_id, $currUser, 'inventory.status', 'inventory', (int) $afterItem['id'], $beforeById[(int) $afterItem['id']], $afterItem);
+                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $beforeById[(int)$afterItem['id']], $afterItem, $expenses[(int)$afterItem['id']] ?? 0);
             }
         }
         });
@@ -341,7 +372,7 @@ try {
         if (isset($_POST['update_receiver'])) { $updates[] = "receiver = ?"; $params[] = bounded_text($_POST['receiver'] ?? '', '收货人', 100); }
         if (isset($_POST['update_remarks'])) { $updates[] = "remarks = ?"; $params[] = bounded_text($_POST['remarks'] ?? '', '备注', 255); }
         if (isset($_POST['update_collected_amount'])) {
-            $updates[] = "collected_amount = quantity * ?";
+            $updates[] = "collected_amount = quantity * ?, sale_basis_qty=NULL, sale_basis_amount=NULL";
             $unitCollected = bounded_money($_POST['unit_collected'] ?? null, '单件收款金额', true);
             bounded_money($unitCollected * $maxBatchQuantity, '总收款金额');
             $params[] = $unitCollected;
@@ -440,7 +471,7 @@ try {
             $dispatch_freight = $freightSplit['dispatched'];
 
             if ($dispatch_qty == $item['quantity']) {
-                $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET status='PARTS_SOLD', receiver=?, collected_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id=? AND user_id=?");
+                $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET status='PARTS_SOLD', sale_basis_qty=NULL, sale_basis_amount=NULL, part_origin_id=COALESCE(part_origin_id,id), receiver=?, collected_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id=? AND user_id=?");
                 $stmtUpdate->execute([$receiver, $total_collected, $id, $owner_id]);
                 $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
                 record_audit_event($pdo, $owner_id, $currUser, 'inventory.dispatch', 'inventory', $id, $item, $afterItem);
@@ -455,8 +486,8 @@ try {
                 $stmt1 = $pdo->prepare("UPDATE inventory_items SET quantity=?, cost_rmb=?, freight=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
                 $stmt1->execute([$new_qty, $new_cost, $new_freight, $new_collected, $id, $owner_id]);
 
-                $stmt2 = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, status, status_date, status_timestamp, config_desc, cost_rmb, freight, receiver, remarks, collected_amount) VALUES (?, ?, ?, ?, 'PARTS_SOLD', CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?, ?)");
-                $stmt2->execute([$owner_id, $item['service_no'], $item['batch_no'], $dispatch_qty, $item['config_desc'], $dispatch_cost, $dispatch_freight, $receiver, $item['remarks'], $total_collected]);
+                $stmt2 = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, status, status_date, status_timestamp, config_desc, cost_rmb, freight, receiver, remarks, collected_amount, part_origin_id) VALUES (?, ?, ?, ?, 'PARTS_SOLD', CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?, ?, ?)");
+                $stmt2->execute([$owner_id, $item['service_no'], $item['batch_no'], $dispatch_qty, $item['config_desc'], $dispatch_cost, $dispatch_freight, $receiver, $item['remarks'], $total_collected, $item['part_origin_id'] ?? $id]);
                 $createdId = (int) $pdo->lastInsertId();
                 $remainingItem = require_tenant_item($pdo, $id, $owner_id, true);
                 $createdItem = require_tenant_item($pdo, $createdId, $owner_id, true);
@@ -522,19 +553,29 @@ try {
                     $unlocked
                 );
                 $financial = financial_values_for_write($input, $item, $can_edit_finance && !$preserveCost);
+                $origin = $item['part_origin_id'];
+                if ($item['status'] === 'PARTS_SOLD' && $qty !== (int)$item['quantity']) {
+                    require_status_access('PARTS', $currUser, $ownerData);
+                    $choice = isset($_POST['source_id']) ? ['id'=>$_POST['source_id'],'version'=>$_POST['source_version'] ?? null] : null;
+                    $financial = resize_sold_part($pdo, $owner_id, $currUser, $item, $qty, $choice);
+                    $origin = $financial['part_origin_id'];
+                }
+                [$basisQty,$basisAmount] = sale_basis_for_write($item, $financial);
                 $cost_rmb = $financial['cost_rmb'];
                 $freight = $financial['freight'];
                 $collected = $financial['collected_amount'];
-                require_sold_record_details($new_status, $input['receiver'], $collected);
+                require_sold_record_details($new_status, $input['receiver'], (float)$collected);
 
                 if ($item['status'] !== $new_status) {
-                    $stmt = $pdo->prepare("UPDATE inventory_items SET service_no=?, batch_no=?, quantity=?, status=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), config_desc=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
+                    $stmt = $pdo->prepare("UPDATE inventory_items SET service_no=?, batch_no=?, quantity=?, status=?, part_origin_id=?, sale_basis_qty=?, sale_basis_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), config_desc=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
                 } else {
-                    $stmt = $pdo->prepare("UPDATE inventory_items SET service_no=?, batch_no=?, quantity=?, status=?, config_desc=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
+                    $stmt = $pdo->prepare("UPDATE inventory_items SET service_no=?, batch_no=?, quantity=?, status=?, part_origin_id=?, sale_basis_qty=?, sale_basis_amount=?, config_desc=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
                 }
-                $stmt->execute([$service_no, $input['batch_no'], $qty, $new_status, $input['config_desc'], $cost_rmb, $freight, $input['receiver'], $input['remarks'], $collected, $id, $owner_id]);
+                $stmt->execute([$service_no, $input['batch_no'], $qty, $new_status, $origin, $basisQty, $basisAmount, $input['config_desc'], $cost_rmb, $freight, $input['receiver'], $input['remarks'], $collected, $id, $owner_id]);
                 $afterItem = require_tenant_item($pdo, (int) $id, $owner_id, true);
-                record_audit_event($pdo, $owner_id, $currUser, 'inventory.update', 'inventory', (int) $id, $item, $afterItem);
+                $expense = $item['status'] === 'PARTS_SOLD' && $qty < (int)$item['quantity']
+                    ? return_expense($_POST['return_expense'] ?? 0) : 0;
+                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.update', $item, $afterItem, $expense);
             } else {
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
                 $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$new_status], $unlocked);
@@ -542,7 +583,7 @@ try {
                 $cost_rmb = $financial['cost_rmb'];
                 $freight = $financial['freight'];
                 $collected = $financial['collected_amount'];
-                require_sold_record_details($new_status, $input['receiver'], $collected);
+                require_sold_record_details($new_status, $input['receiver'], (float)$collected);
 
                 $stmt = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, status, status_date, status_timestamp, config_desc, cost_rmb, freight, receiver, remarks, collected_amount) VALUES (?, ?, ?, ?, ?, CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?, ?)");
                 $stmt->execute([$owner_id, $service_no, $input['batch_no'], $qty, $new_status, $input['config_desc'], $cost_rmb, $freight, $input['receiver'], $input['remarks'], $collected]);
@@ -561,19 +602,36 @@ try {
         $expectedVersion = positive_int_input($_POST['row_version'] ?? null, '记录版本');
         require_status_access($new_status, $currUser, $ownerData);
         with_tenant_inventory_mutation($pdo, $owner_id, function () use ($pdo, $id, $expectedVersion, $owner_id, $new_status, $currUser, $ownerData): void {
-        $item = require_tenant_item($pdo, $id, $owner_id, true);
-        require_expected_version($item, $expectedVersion);
-        require_status_access((string) $item['status'], $currUser, $ownerData);
-        require_inventory_workflow_transition($item['status'], $new_status, allowPartsReturn: true);
-        inventory_quantity($item['quantity'], $new_status);
+            $item = require_tenant_item($pdo, $id, $owner_id, true);
+            require_expected_version($item, $expectedVersion);
+            require_status_access((string) $item['status'], $currUser, $ownerData);
+            require_inventory_workflow_transition($item['status'], $new_status, allowPartsReturn: true);
+            inventory_quantity($item['quantity'], $new_status);
 
-        require_sold_record_details($new_status, (string) $item['receiver'], (float) $item['collected_amount']);
-        require_unique_main_flow_transition($pdo, $owner_id, [$id], $new_status);
+            require_sold_record_details($new_status, (string) $item['receiver'], (float) $item['collected_amount']);
+            require_unique_main_flow_transition($pdo, $owner_id, [$id], $new_status);
 
-        $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id = ? AND user_id = ?");
-        $stmt->execute([$new_status, $id, $owner_id]);
-        $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
-        record_audit_event($pdo, $owner_id, $currUser, 'inventory.status', 'inventory', $id, $item, $afterItem);
+            $returning = in_array($item['status'], ['SOLD','PARTS_SOLD'], true) && $item['status'] !== $new_status;
+            $expense = $returning ? return_expense($_POST['return_expense'] ?? 0) : 0;
+            if (isset($_POST['return_qty'])) {
+                $returnQty = positive_int_input($_POST['return_qty'], '退回数量', (int)$item['quantity']);
+                if (!$returning || $item['status'] !== 'PARTS_SOLD') throw new HttpException('仅已售配件支持指定退回数量。',400);
+                $remaining = (int)$item['quantity'] - $returnQty;
+                if ($remaining > 0) {
+                    $values = resize_sold_part($pdo, $owner_id, $currUser, $item, $remaining);
+                    require_sold_record_details('PARTS_SOLD', (string)$item['receiver'], (float)$values['collected_amount']);
+                    $pdo->prepare("UPDATE inventory_items SET quantity=?,cost_rmb=?,freight=?,collected_amount=?,part_origin_id=?,sale_basis_qty=?,sale_basis_amount=?,row_version=row_version+1 WHERE id=? AND user_id=?")
+                        ->execute([$remaining,$values['cost_rmb'],$values['freight'],$values['collected_amount'],$values['part_origin_id'],$values['sale_basis_qty'],$values['sale_basis_amount'],$id,$owner_id]);
+                    $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
+                    record_inventory_change($pdo, $owner_id, $currUser, 'inventory.return', $item, $afterItem, $expense);
+                    return;
+                }
+            }
+            if ($item['status'] === $new_status) throw new HttpException('记录已在目标仓库。', 409);
+            $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id = ? AND user_id = ?");
+            $stmt->execute([$new_status, $id, $owner_id]);
+            $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
+            record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $item, $afterItem, $expense);
         });
         echo json_encode(['status' => 'success']);
     }
@@ -715,6 +773,7 @@ try {
                 if (is_string($quantityRaw)) $quantityRaw = trim($quantityRaw);
                 if ($quantityRaw === '') $quantityRaw = $existsData['quantity'] ?? 1;
                 $qty = inventory_quantity($quantityRaw, $status);
+                $resizeSale = $existsData && $source === 'PARTS_SOLD' && $qty !== (int)$existsData['quantity'];
                 $batch_no = bounded_text(array_key_exists('批次', $row) ? $row['批次'] : ($existsData['batch_no'] ?? ''), '批次', 100);
                 $config_desc = bounded_text(array_key_exists('配置', $row) ? $row['配置'] : ($existsData['config_desc'] ?? ''), '配置', 255);
                 $remarks = bounded_text(array_key_exists('备注', $row) ? $row['备注'] : ($existsData['remarks'] ?? ''), '备注', 255);
@@ -746,6 +805,9 @@ try {
                         }
                     }
                     $fallback = in_array($status, INVENTORY_PART_STATUSES, true) ? $previousTotal * ($qty / $old_qty) : $previousTotal;
+                    if ($resizeSale && $imported !== null && round($imported,2) !== $previousTotal && round($imported,2) !== round($fallback,2)) {
+                        throw new HttpException("【{$service_no}】数量变化时金额自动分摊，请分开修改金额和数量。", 400);
+                    }
                     if ($field === 'cost_rmb' && $existsData) {
                         require_transfer_cost_authorization($ownerData, $perm_finance, $existsData, $status, $imported, $unlocked);
                     }
@@ -773,16 +835,28 @@ try {
                     }
 
                     require_unique_main_flow_transition($pdo, $owner_id, [(int) $existsData['id']], $status);
+                    $origin = $existsData['part_origin_id'];
+                    if ($resizeSale) {
+                        if (!$perm_edit) throw new HttpException('没有流转配件的权限。',403);
+                        require_status_access('PARTS', $currUser, $ownerData);
+                        $values = resize_sold_part($pdo, $owner_id, $currUser, $existsData, $qty);
+                        $origin = $values['part_origin_id'];
+                        $cost = $values['cost_rmb'];
+                        $freight = $values['freight'];
+                        $collected = $values['collected_amount'];
+                        require_sold_record_details($status, $rec, (float)$collected);
+                    }
                     if ($existsData['status'] !== $status) {
                         $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET batch_no=?, quantity=?, config_desc=?, status=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, status_date=CURRENT_DATE(), status_timestamp=CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id=? AND user_id=?");
                         $stmtUpdate->execute([$batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected, $existsData['id'], $owner_id]);
                     } else {
+                        [$basisQty,$basisAmount] = sale_basis_for_write($existsData, $resizeSale ? $values : $amounts);
                         // 状态没变，单纯更新业务资料，禁止覆盖原本的 status_date
-                        $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET batch_no=?, quantity=?, config_desc=?, status=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
-                        $stmtUpdate->execute([$batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected, $existsData['id'], $owner_id]);
+                        $stmtUpdate = $pdo->prepare("UPDATE inventory_items SET batch_no=?, quantity=?, config_desc=?, status=?, cost_rmb=?, freight=?, receiver=?, remarks=?, collected_amount=?, part_origin_id=?, sale_basis_qty=?, sale_basis_amount=?, row_version=row_version+1 WHERE id=? AND user_id=?");
+                        $stmtUpdate->execute([$batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected, $origin, $basisQty, $basisAmount, $existsData['id'], $owner_id]);
                     }
                     $afterItem = require_tenant_item($pdo, (int) $existsData['id'], $owner_id, true);
-                    record_audit_event($pdo, $owner_id, $currUser, 'inventory.import', 'inventory', (int) $existsData['id'], $existsData, $afterItem);
+                    record_inventory_change($pdo, $owner_id, $currUser, 'inventory.import', $existsData, $afterItem);
                 } else {
                     $stmtInsert = $pdo->prepare("INSERT INTO inventory_items (user_id, service_no, batch_no, quantity, config_desc, status, status_date, status_timestamp, cost_rmb, freight, receiver, remarks, collected_amount) VALUES (?, ?, ?, ?, ?, ?, CURRENT_DATE(), CURRENT_TIMESTAMP(), ?, ?, ?, ?, ?)");
                     $stmtInsert->execute([$owner_id, $service_no, $batch_no, $qty, $config_desc, $status, $cost, $freight, $rec, $remarks, $collected]);

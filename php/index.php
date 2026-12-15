@@ -149,6 +149,23 @@ if ($is_initial_admin) {
         .ws-footer b { color:#1e293b; font-weight:600; }
         #wsTotals { flex-wrap:wrap; gap:16px; }
         #wsTotals button { color:var(--ws-red); }
+        .periods small { grid-column:1/-1; color:var(--ws-dim); font-size:12px; }
+        #returnFields { margin-top:16px; text-align:left; font-size:14px; }
+        #returnFields label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:10px 0; }
+        #returnFields label[hidden] { display:none; }
+        #returnFields input { width:110px; padding:7px 10px; border-radius:8px; border:1px solid var(--ws-line); text-align:right; }
+        #returnPreview { display:block; white-space:pre-line; font-weight:600; padding:10px; border-radius:8px; background:#f1f5f9; }
+        #batchReturnRows, #sourceOptions { overflow-y:auto; max-height:34dvh; }
+        #batchReturnRows label { padding:6px 0; border-bottom:1px solid var(--ws-line); }
+        #batchReturnRows input { flex:none; }
+        #batchReturnRows span, #sourceOptions span { white-space:pre-line; overflow-wrap:anywhere; }
+        #sourceOptions label { display:flex; align-items:center; gap:10px; border:1px solid var(--ws-line); border-radius:10px; padding:10px; margin-top:8px; text-align:left; font-size:14px; cursor:pointer; }
+        #sourceOptions label:has(:checked) { background:var(--ws-pink); border-color:var(--ws-red); }
+        #sourceOptions input { accent-color:var(--ws-red); flex:none; }
+        #sysConfirmBox { max-height:95dvh; overflow-y:auto; overflow-wrap:anywhere; }
+        #batchSaleGaps:not(:empty) { display:flex; flex:0 0 100%; flex-wrap:wrap; gap:6px; max-height:18dvh; overflow:auto; }
+        #batchSaleGaps button { max-width:100%; padding:5px 10px; border-radius:7px; border:1px solid #fecaca; background:white; color:#9f1239; text-align:left; overflow-wrap:anywhere; }
+        #batchSaleGaps button:hover { border-color:currentColor; }
         #statsSummaryPanel { max-height:30dvh; }
         .ws-main [hidden] { display:none !important; }
         .ws-head button:focus-visible,.ws-main button:focus-visible { outline:2px solid var(--ws-red); outline-offset:2px; }
@@ -234,6 +251,12 @@ if ($is_initial_admin) {
         #draftConflict h3 { font-size:17px; font-weight:600; margin-bottom:10px }
         #draftConflict pre { margin:16px 0; padding:12px; background:#f6f8fc; white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit }
         #draftConflict form { display:flex; gap:20px; justify-content:flex-end }
+        #auditDetail { margin:auto; width:min(460px,94vw); max-height:90dvh; overflow:auto; border:0; border-radius:16px; padding:22px; color:#24334a; font-size:14px }
+        #auditDetail::backdrop { background:#0f172a66 }
+        #auditDetail h3 { font-size:17px; font-weight:600; overflow-wrap:anywhere }
+        #auditDetail p { margin:6px 0 16px; color:#64748b }
+        #auditDetail dl div { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--ws-line) }
+        #auditDetail dd { font-variant-numeric:tabular-nums; text-align:right; overflow-wrap:anywhere }
     </style>
     <link rel="stylesheet" href="assets/workstation.css?v=20261215.3">
 </head>
@@ -567,6 +590,7 @@ if ($is_initial_admin) {
                 <?php if($perm_delete == 1): ?>
                 <button onclick="executeBatchDelete()" class="text-red-500 hover:text-red-700 font-bold transition-colors">删除</button>
                 <?php endif; ?>
+                <?php if ($perm_edit): ?><div id="batchSaleGaps" aria-live="polite"></div><?php endif; ?>
             </div>
             <?php endif; ?>
 
@@ -842,7 +866,7 @@ if ($is_initial_admin) {
                             <h4 class="font-black text-[15px] text-slate-800 mb-4 pb-3 border-b border-slate-100">操作日志</h4>
                             <div class="border border-slate-200 rounded-lg overflow-hidden">
                                 <table class="w-full text-left text-sm">
-                                    <thead class="bg-slate-50 text-slate-500 font-bold"><tr><th class="p-3">时间</th><th class="p-3">操作人</th><th class="p-3">操作</th><th class="p-3">编号 / 账号</th><th class="p-3 text-center">恢复</th></tr></thead>
+                                    <thead class="bg-slate-50 text-slate-500 font-bold"><tr><th class="p-3">时间</th><th class="p-3">操作人</th><th class="p-3">操作</th><th class="p-3">编号 / 账号</th><th class="p-3 text-center">明细</th></tr></thead>
                                     <tbody id="auditEventTable"></tbody>
                                 </table>
                             </div>
@@ -1008,6 +1032,7 @@ if ($is_initial_admin) {
             <div class="overflow-y-auto p-6">
                 <form id="itemForm" onsubmit="saveItem(event)">
                     <input type="hidden" id="form_id" name="id">
+                    <input type="text" hidden id="form_return_expense" autocomplete="off">
                     <input type="hidden" id="form_row_version" name="row_version">
                     <div class="grid grid-cols-2 gap-4">
                         <div class="col-span-2 sm:col-span-1">
@@ -1082,6 +1107,7 @@ if ($is_initial_admin) {
         const isParts = ['PARTS', 'PARTS_SOLD'].includes(status);
 
         const quantity = document.getElementById('form_quantity');
+        quantity.min = status === 'PARTS_SOLD' && document.getElementById('form_id').value ? 0 : 1;
         quantity.max = isParts ? 100000 : 1;
         const qtyContainer = document.getElementById('modal_qty_container');
         if (qtyContainer) qtyContainer.style.display = isParts || Number(quantity.value) > 1 ? 'block' : 'none';
@@ -1133,7 +1159,6 @@ if ($is_initial_admin) {
     let currentPage = 1;
     const ITEMS_PER_PAGE = 50;
 
-    let selectedIdsToRestore = [];
     let subAccountsData = []; // 全局存储员工数据，防止 HTML 解析错误
 
     // ⚡ 性能提升：新增全局变量，记录最后一次数据库的数据时间戳
@@ -1155,6 +1180,8 @@ if ($is_initial_admin) {
     function applyFinancialRevocation(response) {
         if (response.finance_unlocked !== false || !isFinanceUnlocked) return false;
         isFinanceUnlocked = false;
+        const detail = document.getElementById('auditDetail');
+        if (detail?.open) detail.close();
         lastKnownUpdate = null;
         // Remove protected costs and profits even if refreshing the list fails.
         const mask = value => {
@@ -1185,11 +1212,8 @@ if ($is_initial_admin) {
                 if (label) label.innerText = '';
             });
         }
-        if (typeof selectedIdsToRestore !== 'undefined') {
-            selectedIdsToRestore = Array.from(document.querySelectorAll('.row-checkbox:checked'), row => row.value);
-        }
         renderSummaryPanels();
-        renderTable();
+        renderTable(Array.from(document.querySelectorAll('.row-checkbox:checked'), row => row.value));
         return true;
     }
 
@@ -1484,17 +1508,18 @@ if ($is_initial_admin) {
         panel.replaceChildren();
         panel.classList.add('hidden');
         totals.replaceChildren();
-        if (!summaryData || (!summaryData.total_count && !currentDateFilter)) return;
+        if (!summaryData || (!summaryData.total_count && !currentDateFilter && !Object.keys(summaryData.years).length)) return;
 
-        if (!showFinance) {
-            totals.textContent = '运费合计 ¥ ' + fmtMoney(summaryData.tf);
+        const filtered = Boolean(currentSearchTerm || currentDateFilter);
+        if (!showFinance || (history && filtered)) {
+            totals.textContent = (filtered ? '匹配运费合计 ¥ ' : '运费合计 ¥ ') + fmtMoney(summaryData.tf);
         } else if (!history) {
             const total = Number(summaryData.tc) + Number(summaryData.tf);
-            totals.innerHTML = `<span>全仓采购 ¥ ${fmtMoney(summaryData.tc)}</span>
+            totals.innerHTML = `<span>${filtered ? '匹配' : '全仓'}采购 ¥ ${fmtMoney(summaryData.tc)}</span>
                 <span>运费 ¥ ${fmtMoney(summaryData.tf)}</span>
                 <span>含运费合计 <b>¥ ${fmtMoney(total)}</b></span>`;
         }
-        if (history && locked && currentDateFilter) {
+        if (history && currentDateFilter && (locked || !summaryData.total_count)) {
             const clear = document.createElement('button');
             clear.textContent = currentDateFilter + ' ×';
             clear.setAttribute('aria-label', '取消时间筛选 ' + currentDateFilter);
@@ -1506,7 +1531,8 @@ if ($is_initial_admin) {
         const periods = document.createElement('div');
         periods.className = 'periods';
         periods.setAttribute('aria-label', '按年份或月份筛选');
-        function period(label, count, profit, filterable = true) {
+        const sales = ['SOLD','PARTS_SOLD'].includes(currentTab);
+        function period(label, {count, profit, returned, expense}, filterable = true) {
             const button = document.createElement(filterable ? 'button' : 'div');
             if (filterable) {
                 button.setAttribute('aria-pressed', String(currentDateFilter === label));
@@ -1515,7 +1541,7 @@ if ($is_initial_admin) {
             const title = document.createElement('span');
             title.textContent = label || '全部时间';
             const quantity = document.createElement('span');
-            quantity.textContent = count + ' 件';
+            quantity.textContent = (sales && returned ? '净售 ' : '') + count + ' 件';
             button.append(title, quantity);
             if (showFinance) {
                 const value = document.createElement('strong');
@@ -1523,24 +1549,38 @@ if ($is_initial_admin) {
                 value.className = profit < 0 ? 'text-emerald-700' : profit > 0 ? 'text-red-700' : '';
                 button.append(value);
             }
+            if (returned) {
+                const detail = document.createElement('small');
+                detail.textContent = '退回 ' + returned + ' 件' + (expense ? ' · 额外费用 ¥ ' + fmtMoney(expense) : '');
+                button.append(detail);
+            }
             periods.append(button);
         }
-        period(null, summaryData.total_count, summaryData.tp);
+        // Year cards cover the keyword across all dates, even when a single month is selected.
+        const years = Object.values(summaryData.years);
+        const sum = key => years.reduce((n, year) => n + (year[key] || 0), 0);
+        period(null, {count:sum('count'), profit:showFinance ? sum('profit') : 0, returned:sum('returned'), expense:sum('expense')});
         for (const values of [summaryData.years, summaryData.months]) {
             for (const key of Object.keys(values || {}).sort().reverse()) {
-                if (values[key].count && !key.startsWith('历史未知')) period(key, values[key].count, values[key].profit);
+                if (!key.startsWith('历史未知')) period(key, values[key]);
             }
         }
         // Both year and month aggregates include the same records without a date.
         const undated = summaryData.months?.['历史未知月'];
-        if (undated?.count) period('日期未记录', undated.count, undated.profit, false);
+        if (undated) period('日期未记录', undated, false);
         panel.append(periods);
+        if (sales && sum('returned')) {
+            const note = document.createElement('p');
+            note.className = 'text-xs text-slate-500 mt-1';
+            note.textContent = '看板按成交和退回月份统计，下表仅列出当前仍在已售仓的记录。';
+            panel.append(note);
+        }
         panel.classList.remove('hidden');
         const chosen = periods.querySelector('[aria-pressed=true]');
         if (chosen) periods.scrollLeft = chosen.offsetLeft - periods.clientWidth / 2 + chosen.clientWidth / 2;
     }
 
-    async function loadData() {
+    async function loadData(restoreIds = []) {
         if(currentTab === 'NONE') return;
         const generation = ++inventoryLoadGeneration;
         inventoryManualLoading = true;
@@ -1549,6 +1589,8 @@ if ($is_initial_admin) {
         lastKnownUpdate = null;
         const tb = document.getElementById('tableBody');
         document.getElementById('wsCount').innerHTML = '';
+        document.getElementById('wsTotals').innerHTML = '';
+        document.getElementById('statsSummaryPanel').classList.add('hidden');
         document.getElementById('batchActionPanel')?.classList.add('hidden');
         document.getElementById('paginationPanel').classList.add('hidden');
         tb.innerHTML = '<tr><td colspan="14" class="text-center py-16 text-slate-400 font-medium">正在与服务器同步检索...</td></tr>';
@@ -1588,7 +1630,7 @@ if ($is_initial_admin) {
                 totalFilteredItems = parseInt(j.total);
                 summaryData = j.summary;
                 renderSummaryPanels();
-                renderTable();
+                renderTable(restoreIds);
                 if (generation === inventoryLoadGeneration && viewKey === inventoryViewKey()) lastKnownUpdate = loadedRevision;
             } else {
                 tb.innerHTML = `<tr><td colspan="14" class="text-center py-16 text-red-500">${escapeHTML(j.message || '请求失败')}</td></tr>`;
@@ -1602,7 +1644,7 @@ if ($is_initial_admin) {
         }
     }
 
-    function renderTable() {
+    function renderTable(restoreIds = []) {
         const hd = document.getElementById('tableHead');
         const tb = document.getElementById('tableBody');
         const pg = document.getElementById('paginationPanel');
@@ -1656,7 +1698,8 @@ if ($is_initial_admin) {
         if (ti === 0) {
             const label = document.getElementById('tab_' + currentTab).textContent;
             const filtered = currentSearchTerm || currentDateFilter;
-            const title = filtered ? '没有找到匹配的记录' : label + (recentSales ? '近 30 天暂无记录' : '暂无记录');
+            const title = summaryData?.returned || summaryData?.net_count ? '当前范围内没有仍在已售仓的记录' :
+                filtered ? '没有找到匹配的记录' : label + (recentSales ? '近 30 天暂无记录' : '暂无记录');
             const hint = filtered ? '请检查关键词，或清除筛选后查看当前列表。' :
                 [PERM_ADD && '新增记录', PERM_IMPORT && '从 Excel 批量导入'].filter(Boolean).join('，或');
             const action = filtered ? '<button onclick="clearInventoryFilters()">清除筛选</button>' :
@@ -1701,10 +1744,10 @@ if ($is_initial_admin) {
             if (fi && PERM_EDIT === 1 && document.getElementById('tab_' + fi.next)) {
                 if (r.status === 'PARTS') {
                     fb = `<button onclick="openDispatchModalById(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>拆分出库</button>`;
-                } else if (r.status === 'CN_WH' && (!String(r.receiver || '').trim() || !(Number(r.collected_amount) > 0))) {
-                    fb = `<button onclick="alert('请先填写收货人和有效收款金额。')"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>已售资料不全</button>`;
+                } else if (r.status === 'CN_WH' && missingSaleFields(r).length) {
+                    fb = `<button onclick="completeSale(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>补充售出资料</button>`;
                 } else if (['SOLD','PARTS_SOLD'].includes(r.status)) {
-                    fb = `<button onclick="sysConfirm('确定整体退回吗？').then(ok => { if (ok) updateStatus(${r.id}, '${fi.next}') })"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-back"/></svg>${fi.nextLabel}</button>`;
+                    fb = `<button onclick="returnInventory(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-back"/></svg>${fi.nextLabel}</button>`;
                 } else {
                     fb = `<button onclick="updateStatus(${r.id}, '${fi.next}')"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>${fi.nextLabel}</button>`;
                 }
@@ -1778,11 +1821,10 @@ if ($is_initial_admin) {
             }
         }
 
-        if (selectedIdsToRestore.length > 0) {
+        if (restoreIds.length > 0) {
             document.querySelectorAll('.row-checkbox').forEach(cb => {
-                if (selectedIdsToRestore.includes(cb.value)) cb.checked = true;
+                cb.checked = restoreIds.includes(cb.value);
             });
-            selectedIdsToRestore = [];
         }
 
         if (ti <= ITEMS_PER_PAGE) {
@@ -1812,8 +1854,8 @@ if ($is_initial_admin) {
     function checkSelection() {
         if(PERM_EDIT === 0 && PERM_DELETE === 0) return;
         const b = document.querySelectorAll('.row-checkbox');
-        let c = 0;
-        b.forEach(x => { if(x.checked) c++; });
+        const ids = Array.from(b).filter(x => x.checked).map(x => x.value);
+        const c = ids.length;
 
         const sa = document.getElementById('selectAllCheckbox');
         if(sa) {
@@ -1822,13 +1864,23 @@ if ($is_initial_admin) {
         }
 
         const p = document.getElementById('batchActionPanel');
+        const gapsPanel = document.getElementById('batchSaleGaps');
+        gapsPanel?.replaceChildren();
         if (c > 0) {
             p.classList.remove('hidden');
             document.getElementById('selectedCount').innerText = c;
             const m = document.getElementById('batchMoveBtn');
             if (m) {
                 if (statusFlow[currentTab] && currentTab !== 'PARTS' && document.getElementById('tab_' + statusFlow[currentTab].next)) {
-                    m.innerHTML = `批量${statusFlow[currentTab].nextLabel}`;
+                    const gaps = saleGaps(ids);
+                    m.textContent = gaps.length ? `补充售出资料（${gaps.length}）` : `批量${statusFlow[currentTab].nextLabel}`;
+                    for (const gap of gaps) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.textContent = `${gap.row.service_no} · 缺${gap.fields.join('、')}`;
+                        button.addEventListener('click', () => editSaleGap(gap));
+                        gapsPanel.append(button);
+                    }
                     m.classList.remove('hidden');
                 } else {
                     m.classList.add('hidden');
@@ -1898,14 +1950,39 @@ if ($is_initial_admin) {
             const j = await r.json();
             if(j.status === 'success') {
                 closeBatchEditModal();
-                selectedIdsToRestore = ids;
-                loadData();
+                loadData(ids);
             } else {
                 alert(j.message);
             }
         } catch (er) {
             alert("批量编辑失败，网络异常");
         }
+    }
+
+    function missingSaleFields(row) {
+        const fields = [];
+        if (!String(row.receiver || '').trim()) fields.push('收货人');
+        if (!(Number(row.collected_amount) > 0)) fields.push('收款金额');
+        return fields;
+    }
+
+    function saleGaps(ids) {
+        if (currentTab !== 'CN_WH') return [];
+        return currentData.filter(row => ids.includes(String(row.id)))
+            .map(row => ({row, fields: missingSaleFields(row)}))
+            .filter(gap => gap.fields.length);
+    }
+
+    function editSaleGap({row, fields}) {
+        editItem(row, fields.includes('收货人') ? 'form_receiver' : 'form_unit_collected');
+        const title = document.getElementById('modalTitle');
+        if (title) title.textContent = row.service_no + ' · 请补充' + fields.join('、');
+    }
+
+    function completeSale(id) {
+        const row = currentData.find(r => Number(r.id) === id);
+        closeActions();
+        if (row) editSaleGap({row, fields:missingSaleFields(row)});
     }
 
     async function executeBatchMove() {
@@ -1916,27 +1993,23 @@ if ($is_initial_admin) {
         b.forEach(x => { if(x.checked) ids.push(x.value); });
         if(ids.length === 0) return;
 
-        if (currentTab === 'CN_WH' && flow.next === 'SOLD') {
-            let hm = false;
-            ids.forEach(id => {
-                let r = currentData.find(x => x.id == id);
-                if (r) {
-                    const hr = r.receiver && String(r.receiver).trim() !== '';
-                    const hc = parseFloat(r.collected_amount) > 0;
-                    if (!hr || !hc) hm = true;
-                }
-            });
-            if (hm) return alert('拦截提示：\n选中包含【缺资料】的条目！\n请先补充【收货人】和【收款金额】！');
-        }
+        const gaps = saleGaps(ids);
+        if (gaps.length) return editSaleGap(gaps[0]);
 
         const ns = flow.next;
-        if (!(await sysConfirm(`确定将选中的 ${ids.length} 项整体批量流转吗？`))) return;
+        const from = document.getElementById('tab_' + currentTab).textContent;
+        const to = document.getElementById('tab_' + ns).textContent;
+        const batch = ['SOLD','PARTS_SOLD'].includes(currentTab)
+            ? currentData.filter(row => ids.includes(String(row.id))) : null;
+        const decision = await sysConfirm(`${from} → ${to}\n确认流转选中的 ${ids.length} 条记录吗？`, null, null, {batch});
+        if (!decision) return;
 
         const fd = new FormData();
         fd.append('action', 'batch_update_status');
         fd.append('ids', ids.join(','));
         fd.append('versions', versionMapFor(ids));
         fd.append('status', ns);
+        if (batch) fd.append('return_expenses', JSON.stringify(decision.expenses));
 
         await submitStatusChange(fd);
     }
@@ -1981,12 +2054,24 @@ if ($is_initial_admin) {
         }
     }
 
-    async function updateStatus(id, ns) {
+    async function returnInventory(id) {
+        const row = currentData.find(item => Number(item.id) === id);
+        if (!row) return;
+        const flow = statusFlow[row.status];
+        const result = await sysConfirm(`${row.service_no} · ${row.receiver || '未填收货人'}\n${flow.nextLabel}`, row);
+        if (result) await updateStatus(id, flow.next, result);
+    }
+
+    async function updateStatus(id, ns, details = null) {
         const fd = new FormData();
         fd.append('action', 'update_status');
         fd.append('id', id);
         fd.append('row_version', rowVersionFor(id));
         fd.append('status', ns);
+        if (details) {
+            if (ns === 'PARTS') fd.append('return_qty', details.quantity);
+            fd.append('return_expense', details.expense);
+        }
         await submitStatusChange(fd);
     }
 
@@ -1994,9 +2079,14 @@ if ($is_initial_admin) {
         try {
             const response = await apiFetch(INVENTORY_API_URL, {method: 'POST', body: fd});
             const result = await response.json();
-            if (result.status !== 'success') return alert(result.message || '流转失败，请刷新后重试。');
+            if (result.status !== 'success') {
+                window.inventoryDrafts?.deferReturn();
+                return alert(result.message || '流转失败，请刷新后重试。');
+            }
+            window.inventoryDrafts?.close('returnFields');
             loadData();
         } catch {
+            window.inventoryDrafts?.deferReturn();
             alert('未能确认流转结果，请刷新核对后再操作。');
         }
     }
@@ -2034,15 +2124,23 @@ if ($is_initial_admin) {
     }
 
     function updateModalTotals() {
-        const qty = parseInt(document.getElementById('form_quantity').value) || 1;
+        const qty = Number(document.getElementById('form_quantity').value || 1);
         const item = currentData.find(row => Number(row.id) === Number(document.getElementById('form_id').value));
         const cost = inventoryTotalFromUnit(document.getElementById('form_unit_cost')?.value, qty, item?.cost_rmb, item?.quantity);
         const freight = inventoryTotalFromUnit(document.getElementById('form_unit_freight')?.value, qty, item?.freight, item?.quantity);
-        const collected = inventoryTotalFromUnit(document.getElementById('form_unit_collected').value, qty, item?.collected_amount, item?.quantity);
+        const collected = item?.status === 'PARTS_SOLD' && qty !== Number(item.quantity)
+            ? saleReceipt(item, qty) : inventoryTotalFromUnit(document.getElementById('form_unit_collected').value, qty, item?.collected_amount, item?.quantity);
 
         if(document.getElementById('modal_cost_total')) document.getElementById('modal_cost_total').innerText = '总成本计: ¥' + cost.toFixed(2);
         if(document.getElementById('modal_freight_total')) document.getElementById('modal_freight_total').innerText = '总运费计: ¥' + freight.toFixed(2);
         if(document.getElementById('modal_collected_total')) document.getElementById('modal_collected_total').innerText = '总收款计: ¥' + collected.toFixed(2);
+        const resizing = item?.status === 'PARTS_SOLD' && qty !== Number(item.quantity);
+        for (const key of ['cost','freight','collected']) {
+            const field = document.getElementById('form_unit_' + key);
+            if (field) field.readOnly = resizing;
+            const label = document.getElementById('modal_' + key + '_total');
+            if (resizing && label && key !== 'collected') label.innerText = '按原批次自动分摊';
+        }
     }
 
     // Match split_inventory_money: round once in cents, even when a unit is half a cent.
@@ -2052,6 +2150,10 @@ if ($is_initial_admin) {
         const whole = Math.floor(cents / fromQuantity);
         const share = Math.round((cents % fromQuantity) * toQuantity / fromQuantity);
         return (whole * toQuantity + share) / 100;
+    }
+
+    function saleReceipt(row, quantity) {
+        return inventoryScaledAmount(row.sale_basis_amount ?? row.collected_amount, Number(row.sale_basis_qty ?? row.quantity), quantity);
     }
 
     function inventoryTotalFromUnit(input, quantity, previousTotal, previousQuantity) {
@@ -2125,7 +2227,8 @@ if ($is_initial_admin) {
             openDispatchModal(row.id, qty, row.service_no);
         }
     }
-    function editItem(row) {
+    function editItem(row, focusField = 'form_service_no') {
+        document.getElementById('form_return_expense').value = '';
         document.getElementById('modalTitle').innerText = '编辑记录 - ' + row.service_no;
         document.getElementById('form_id').value = row.id;
         document.getElementById('form_row_version').value = row.row_version || '';
@@ -2162,7 +2265,9 @@ if ($is_initial_admin) {
         setTimeout(() => {
             if (!document.getElementById('modalContent')) return;
             document.getElementById('modalContent').classList.add('modal-enter-active');
-            document.getElementById('form_service_no').focus();
+            if (!document.getElementById('itemForm').contains(document.activeElement)) {
+                document.getElementById(focusField).focus();
+            }
         }, 10);
     }
 
@@ -2183,13 +2288,49 @@ if ($is_initial_admin) {
             const existingItem = currentData.find(item => Number(item.id) === Number(fd.get('id')));
             const preserveCost = existingItem && !Number.isFinite(Number(existingItem.cost_rmb));
             fd.set('preserve_cost', preserveCost ? '1' : '0');
-            const qty = ['PARTS', 'PARTS_SOLD'].includes(fd.get('status')) ? parseInt(fd.get('quantity')) || 1 : 1;
+            const qty = ['PARTS', 'PARTS_SOLD'].includes(fd.get('status')) ? Number(fd.get('quantity') || 1) : 1;
             const previousQty = ['PARTS', 'PARTS_SOLD'].includes(existingItem?.status) ? existingItem.quantity : 1;
+            if (existingItem?.status === 'PARTS_SOLD' && qty !== Number(previousQty)) {
+                const delta = qty - previousQty;
+                for (const [key, amount] of [['unit_cost','cost_rmb'],['unit_freight','freight'],['unit_collected','collected_amount']]) {
+                    if (fd.has(key) && Number(fd.get(key)) !== inventoryScaledAmount(existingItem[amount], previousQty)) {
+                        return alert('修改已售数量时金额自动分摊，请先恢复数量并单独保存金额。');
+                    }
+                }
+                const message = `${existingItem.service_no} · 已售 ${previousQty} → ${qty} 件`;
+                if (delta < 0) {
+                    const details = await sysConfirm(message + (qty ? '\n差额将退回零配件仓' : '\n整笔退回，保留原资料，本次其他编辑不保存'), existingItem, -delta);
+                    if (!details) return;
+                    fd.set('return_expense', details.expense);
+                    if (!qty) {
+                        fd.set('action', 'update_status');
+                        fd.set('status', 'PARTS');
+                        fd.set('return_qty', previousQty);
+                    }
+                } else {
+                    let sources = null;
+                    if (!existingItem.part_origin_id) {
+                        const params = new URLSearchParams({action:'part_sources', id:existingItem.id, row_version:existingItem.row_version});
+                        const result = await (await apiFetch(INVENTORY_API_URL + '?' + params)).json();
+                        if (result.status !== 'success') return alert(result.message || '来源库存读取失败');
+                        sources = result.data;
+                        if (!sources.length) return alert('没有匹配编号、批次和规格的可用库存。');
+                    }
+                    const stockNote = sources ? `请选择要扣减 ${delta} 件的库存行` : `将从原批次扣减 ${delta} 件库存`;
+                    const result = await sysConfirm(message + '\n' + stockNote + '\n调整后收款 ¥ ' + fmtMoney(saleReceipt(existingItem, qty)),
+                        null, null, {sources, delta});
+                    if (!result) return;
+                    if (sources) {
+                        fd.set('source_id',result.id);
+                        fd.set('source_version',result.row_version);
+                    }
+                }
+            }
 
             fd.append('cost_rmb', inventoryTotalFromUnit(fd.get('unit_cost'), qty, existingItem?.cost_rmb, previousQty));
             fd.append('freight', inventoryTotalFromUnit(fd.get('unit_freight'), qty, existingItem?.freight, previousQty));
             fd.append('collected_amount', inventoryTotalFromUnit(fd.get('unit_collected'), qty, existingItem?.collected_amount, previousQty));
-            fd.append('action', 'save');
+            if (!fd.has('action')) fd.set('action', 'save');
             fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
             const r = await submitInventoryMutation(INVENTORY_API_URL, {method: 'POST', body: fd});
@@ -2197,7 +2338,8 @@ if ($is_initial_admin) {
 
             if (j.status === 'success') {
                 closeModal();
-                loadData();
+                const ids = existingItem ? Array.from(document.querySelectorAll('.row-checkbox:checked'), cb => cb.value) : [];
+                loadData(ids);
             } else {
                 alert(j.message);
             }
@@ -2323,6 +2465,48 @@ if ($is_initial_admin) {
 
     let auditPage = 1;
     let auditHasMore = false;
+    function showAuditDetail(event, action) {
+        const dialog = document.getElementById('auditDetail');
+        const list = dialog.querySelector('dl');
+        const before = event.before_json, after = event.after_json;
+        dialog.querySelector('h3').textContent = action + ' · ' + event.service_no;
+        dialog.querySelector('p').textContent = event.actor_username + ' · ' + event.created_at.split('.')[0];
+        list.replaceChildren();
+        const add = (label, value) => {
+            const row = document.createElement('div');
+            const title = document.createElement('dt'), data = document.createElement('dd');
+            title.textContent = label;
+            data.textContent = value;
+            row.append(title, data);
+            list.append(row);
+        };
+        const warehouse = status => document.getElementById('tab_' + status)?.textContent.trim() || '不可见仓库';
+        const from = before?.status, to = after?.status;
+        const allocated = ['inventory.allocate','inventory.dispatch'].includes(event.action_type);
+        const partial = from === 'PARTS_SOLD' && to === from && event.return_expense != null;
+        const destination = partial ? 'PARTS' : allocated ? 'PARTS_SOLD' : to;
+        add('仓库', from && destination && from !== destination
+            ? warehouse(from) + ' → ' + warehouse(destination) : warehouse(from || to));
+        const remaining = allocated && (!after || to === 'PARTS');
+        if (partial || remaining) {
+            add(partial ? '退回数量' : '出库数量', (before.quantity - (after?.quantity ?? 0)) + ' 件');
+        }
+        const locked = !isFinanceUnlocked && (LOCK_TABS[from] || LOCK_TABS[to]);
+        const value = (item, key) => {
+            if (!item) return remaining ? '0' : '—';
+            if (item[key] === '***' || (key === 'cost_rmb' && locked)) return '已隐藏';
+            if (item[key] == null) return '—';
+            return key === 'quantity' ? item[key] : '¥' + fmtMoney(item[key]);
+        };
+        for (const [key, label] of [['quantity',remaining ? '在库数量' : '数量'],['collected_amount','收款'],['freight','运费'],['cost_rmb','成本']]) {
+            const left = value(before, key), right = value(after, key);
+            add(label, left === right ? left : left + ' → ' + right);
+        }
+        if (event.return_expense != null) add('退货费用', '¥' + fmtMoney(event.return_expense));
+        dialog.onclose = () => list.replaceChildren();
+        dialog.showModal();
+    }
+
     async function loadAuditEvents() {
         const table = document.getElementById('auditEventTable');
         if (!table) return;
@@ -2331,7 +2515,7 @@ if ($is_initial_admin) {
         if (result.status !== 'success') return alert(result.message || '操作日志读取失败');
         auditHasMore = Boolean(result.data.has_more);
         table.replaceChildren();
-        const labels = {'inventory.create':'新增库存','inventory.update':'编辑库存','inventory.status':'流转库存','inventory.delete':'删除库存','inventory.dispatch':'配件出库','inventory.import':'导入库存','inventory.restore':'恢复库存','account.create':'添加员工','account.update':'修改员工','account.delete':'删除员工'};
+        const labels = {'inventory.create':'新增库存','inventory.update':'编辑库存','inventory.status':'流转库存','inventory.delete':'删除库存','inventory.dispatch':'配件出库','inventory.allocate':'配件补扣','inventory.restock':'配件回仓','inventory.return':'部分退回','inventory.import':'导入库存','inventory.restore':'恢复库存','account.create':'添加员工','account.update':'修改员工','account.delete':'删除员工'};
         if (!result.data.events.length) {
             table.innerHTML = '<tr><td colspan="5">暂无操作记录</td></tr>';
         }
@@ -2348,14 +2532,21 @@ if ($is_initial_admin) {
                 row.appendChild(cell);
             });
             const actionCell = document.createElement('td');
-            actionCell.className = 'p-3 text-center';
+            actionCell.className = 'p-3 text-center space-x-2';
+            if (event.entity_type === 'inventory') {
+                const detail = document.createElement('button');
+                detail.className = 'text-slate-700 font-semibold hover:underline';
+                detail.textContent = '查看';
+                detail.addEventListener('click', () => showAuditDetail(event, labels[event.action_type] || event.action_type));
+                actionCell.appendChild(detail);
+            }
             if (event.can_restore) {
                 const button = document.createElement('button');
                 button.className = 'text-[#8B0000] font-bold hover:underline';
                 button.textContent = '恢复';
                 button.addEventListener('click', () => restoreAuditEvent(Number(event.id)));
                 actionCell.appendChild(button);
-            } else {
+            } else if (!actionCell.childElementCount) {
                 actionCell.textContent = '-';
             }
             row.appendChild(actionCell);
@@ -3122,6 +3313,20 @@ if ($is_initial_admin) {
                     <div class="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4"><svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg></div>
                     <h3 class="font-black text-lg text-slate-800 mb-2">操作确认</h3>
                     <p class="text-sm text-slate-500 font-medium leading-relaxed" id="sysConfirmMsg"></p>
+                    <div id="sourceOptions" hidden></div>
+                    <form id="returnFields" hidden onsubmit="return false">
+                        <div id="singleReturn">
+                        <label id="returnQtyLabel">退回数量<input type="number" id="returnQty" min="1" step="1" required></label>
+                        <output id="returnPreview" aria-live="polite"></output>
+                        <label>额外退货费用（¥）<input type="number" id="returnExpense" min="0" max="9999999999.99" step="0.01" placeholder="0.00"></label>
+                        </div>
+                        <div id="batchReturn" hidden>
+                            <b>每条整笔退回 · 额外费用（¥）</b>
+                            <div id="batchReturnRows"></div>
+                            <output id="batchReturnTotal"></output>
+                        </div>
+                        <p class="text-xs text-slate-500">退货当月冲减利润。只填额外支出，如退货运费，原运费无需重复填写。</p>
+                    </form>
                 </div>
                 <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-3">
                     <button id="sysConfirmCancel" class="px-5 py-2.5 text-sm bg-white border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 shadow-sm transition-all">取消</button>
@@ -3159,11 +3364,77 @@ if ($is_initial_admin) {
     };
 
     // 异步高颜值 Confirm 框
-    window.sysConfirm = function(msg) {
+    function prepareSourceOptions(sources, delta) {
+        const box = document.getElementById('sourceOptions');
+        box.hidden = !sources;
+        box.replaceChildren();
+        for (const row of sources || []) {
+            const label = document.createElement('label');
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'partSource';
+            radio.value = row.id;
+            radio.disabled = row.quantity < delta;
+            const text = document.createElement('span');
+            text.textContent = [`#${row.id} · ${row.status_date || '日期未记录'} · ${row.batch_no || '无批次'}`,
+                `可用 ${row.quantity} 件` + (radio.disabled ? '（不足）' : ` → 扣后 ${row.quantity - delta} 件`),
+                row.config_desc, row.remarks].filter(Boolean).join('\n');
+            label.append(radio, text);
+            box.append(label);
+        }
+    }
+
+    function prepareBatchReturn(rows) {
+        const list = document.getElementById('batchReturnRows');
+        list.replaceChildren();
+        for (const row of rows) {
+            const label = document.createElement('label');
+            const text = document.createElement('span');
+            text.textContent = row.service_no + ' · ' + row.quantity + ' 件\n' + (row.receiver || '未填收货人') + ' · ¥ ' + fmtMoney(row.collected_amount);
+            const input = document.getElementById('returnExpense').cloneNode();
+            input.id = 'returnFee_' + row.id;
+            input.value = '';
+            input.setAttribute('aria-label', row.service_no + ' 退货费用');
+            label.append(text, input);
+            list.append(label);
+        }
+        list.oninput = () => {
+            const cents = rows.reduce((n,row) => n + Math.round(Number(document.getElementById('returnFee_' + row.id).value) * 100), 0);
+            document.getElementById('batchReturnTotal').textContent = '额外费用合计 ¥ ' + fmtMoney(cents / 100);
+        };
+        list.oninput();
+    }
+
+    window.sysConfirm = function(msg, sale = null, fixedQty = null, {batch, sources, delta} = {}) {
         return new Promise(resolve => {
             const modal = document.getElementById('sysConfirm');
             const box = document.getElementById('sysConfirmBox');
             document.getElementById('sysConfirmMsg').innerText = msg;
+            const qty = document.getElementById('returnQty');
+            const expense = document.getElementById('returnExpense');
+            const form = document.getElementById('returnFields');
+            prepareSourceOptions(sources, delta);
+            form.hidden = !sale && !batch;
+            form.dataset.saleId = sale?.id || '';
+            form.dataset.fixed = fixedQty === null ? '' : '1';
+            document.getElementById('singleReturn').hidden = !sale;
+            document.getElementById('batchReturn').hidden = !batch;
+            if (batch) prepareBatchReturn(batch);
+            if (sale) {
+                document.getElementById('returnQtyLabel').hidden = sale.status !== 'PARTS_SOLD' || fixedQty !== null;
+                qty.max = sale.quantity;
+                qty.value = fixedQty ?? sale.quantity;
+                expense.value = fixedQty === null ? '' : document.getElementById('form_return_expense').value;
+                qty.oninput = () => {
+                    const left = sale.quantity - Number(qty.value);
+                    const amount = Number(sale.collected_amount) - saleReceipt(sale, left);
+                    document.getElementById('returnPreview').textContent = qty.validity.valid ?
+                        `退回 ${qty.value} 件 · 剩余已售 ${left} 件\n对应收款 ¥ ${fmtMoney(amount)}` : '请输入有效的退回数量';
+                };
+                qty.oninput();
+            }
+            modal.querySelector('h3').textContent = sources ? '选择扣减来源' : sale || batch ? '退回确认' : '操作确认';
+            box.scrollTop = 0;
             modal.classList.remove('hidden');
             setTimeout(() => { modal.classList.add('opacity-100'); box.classList.remove('scale-95'); }, 10);
 
@@ -3171,11 +3442,41 @@ if ($is_initial_admin) {
                 modal.classList.remove('opacity-100'); box.classList.add('scale-95');
                 setTimeout(() => modal.classList.add('hidden'), 200);
                 btnOk.onclick = null; btnCancel.onclick = null;
+                qty.oninput = null;
+                if (!val && (batch || sale) && fixedQty === null) window.inventoryDrafts?.close('returnFields');
+                if (!val && fixedQty !== null) {
+                    const field = document.getElementById('form_return_expense');
+                    field.value = '';
+                    field.dispatchEvent(new Event('input', {bubbles:true}));
+                }
                 resolve(val);
             };
             const btnOk = document.getElementById('sysConfirmOk');
             const btnCancel = document.getElementById('sysConfirmCancel');
-            btnOk.onclick = () => close(true);
+            btnOk.innerText = sale || batch ? '确认退回' : sources ? '确认扣减' : '确认执行';
+            btnOk.disabled = false;
+            if (sources) {
+                btnOk.disabled = true;
+                document.getElementById('sourceOptions').onchange = () => { btnOk.disabled = false; };
+            }
+            btnOk.onclick = () => {
+                if (sources) {
+                    const chosen = document.querySelector('#sourceOptions input:checked');
+                    if (chosen) close(sources.find(row => String(row.id) === chosen.value));
+                    return;
+                }
+                if (batch) {
+                    const expenses = {};
+                    for (const row of batch) {
+                        const field = document.getElementById('returnFee_' + row.id);
+                        if (!field.reportValidity()) return;
+                        expenses[row.id] = field.value || '0';
+                    }
+                    return close({expenses});
+                }
+                if (!sale) return close(true);
+                if (qty.reportValidity() && expense.reportValidity()) close({quantity:qty.value, expense:expense.value || '0'});
+            };
             btnCancel.onclick = () => close(false);
         });
     };
@@ -3185,6 +3486,10 @@ if ($is_initial_admin) {
         if (e.target && e.target.type === 'number') e.target.select();
     });
 </script>
+<dialog id="auditDetail" aria-labelledby="auditDetailTitle">
+    <h3 id="auditDetailTitle"></h3><p></p><dl></dl>
+    <form method="dialog" class="text-right mt-4"><button class="px-4 py-2 rounded-lg bg-slate-100 font-semibold">关闭</button></form>
+</dialog>
 <dialog id="draftConflict" aria-labelledby="draftConflictTitle">
     <h3 id="draftConflictTitle">原记录有变化，草稿已保留</h3>
     <p>有记录已更新或不在当前页。为避免覆盖新数据，请复制需要的内容，再核对最新记录。</p>
@@ -3194,6 +3499,6 @@ if ($is_initial_admin) {
         <button class="ui-primary">保留并关闭</button>
     </form>
 </dialog>
-<script src="assets/inventory-drafts.js?v=20261215.2"></script>
+<script src="assets/inventory-drafts.js?v=20261215.3"></script>
 </body>
 </html>

@@ -8,6 +8,8 @@ const INVENTORY_BASE_SCHEMA_VERSION = '202609270001_secure_self_hosted_base';
 const INVENTORY_RELEASE_HARDENING_VERSION = '202609270002_release_hardening';
 const INVENTORY_SCHEMA_VERSION = '202609270003_initial_admin_setup_state';
 const INVENTORY_ACCOUNT_INTEGRITY_VERSION = '202609280001_account_integrity';
+const INVENTORY_RETURNS_VERSION = '202612150001_inventory_returns';
+const INVENTORY_RECEIPT_VERSION = '202612150002_sale_receipt_basis';
 
 function run_migrations(PDO $pdo): void
 {
@@ -48,6 +50,34 @@ function run_migrations(PDO $pdo): void
     if (!migration_was_applied($pdo, INVENTORY_ACCOUNT_INTEGRITY_VERSION)) {
         migrate_account_integrity($pdo);
         record_migration($pdo, INVENTORY_ACCOUNT_INTEGRITY_VERSION);
+    }
+    if (!migration_was_applied($pdo, INVENTORY_RETURNS_VERSION)) {
+        add_missing_columns($pdo, 'inventory_items', ['part_origin_id' => 'INT NULL']);
+        $pdo->exec("CREATE TABLE IF NOT EXISTS inventory_sale_adjustments (
+            audit_id BIGINT UNSIGNED NOT NULL,
+            entry_kind ENUM('original','movement') NOT NULL,
+            user_id INT NOT NULL,
+            status ENUM('SOLD','PARTS_SOLD') NOT NULL,
+            status_date DATE NULL,
+            service_no VARCHAR(100) NOT NULL,
+            batch_no VARCHAR(100) NULL,
+            config_desc VARCHAR(255) NULL,
+            receiver VARCHAR(100) NULL,
+            remarks VARCHAR(255) NULL,
+            quantity INT NOT NULL,
+            profit DECIMAL(14,2) NOT NULL,
+            expense DECIMAL(12,2) NOT NULL DEFAULT 0,
+            PRIMARY KEY (audit_id,entry_kind),
+            INDEX idx_adjustment_period (user_id,status,status_date),
+            FOREIGN KEY (audit_id) REFERENCES audit_events(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        record_migration($pdo, INVENTORY_RETURNS_VERSION);
+    }
+    if (!migration_was_applied($pdo, INVENTORY_RECEIPT_VERSION)) {
+        add_missing_columns($pdo, 'inventory_items', [
+            'sale_basis_qty'=>'INT NULL', 'sale_basis_amount'=>'DECIMAL(12,2) NULL',
+        ]);
+        record_migration($pdo, INVENTORY_RECEIPT_VERSION);
     }
 }
 

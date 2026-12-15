@@ -7,14 +7,19 @@ const source = fs.readFileSync(require.resolve('../../php/assets/inventory-draft
 function browser() {
     const storage = new Map(), server = new Map(), calls = [], opened = [];
     let offline = false;
-    function page(version = 4) {
+    function page(version = 4, tab = 'US') {
         const events = {};
         const form = {
             // Named controls shadow the form's .id property in a browser.
             id: {value:'3'}, getAttribute: () => 'itemForm',
             querySelector() { return this.notice; }, prepend(node) { this.notice = node; }
         };
+        const returns = {...form, getAttribute:()=>'returnFields', dataset:{saleId:'3'}};
         const fields = {
+            returnFields:returns, returnQty:{form:returns,id:'returnQty',oninput(){}},
+            returnExpense:{form:returns,id:'returnExpense'},
+            returnFee_3:{form:returns,id:'returnFee_3'},returnFee_5:{form:returns,id:'returnFee_5'},
+            batchReturnRows:{oninput(){}},
             resumeDraft: {}, draftDiscard: {}, form_id: form.id, itemForm: form,
             form_row_version: {value:String(version)}, form_remarks: {form,id:'form_remarks',value:''},
             form_unit_freight: {form,id:'form_unit_freight',value:'14'},
@@ -23,13 +28,15 @@ function browser() {
         };
         const window = {addEventListener(type, fn) {events[type] = fn;}};
         const document = {
+            querySelectorAll:()=>[{value:'3'},{value:'5'}],
             body:{dataset:{draftOwner:'1-2'}}, getElementById:id => fields[id],
             addEventListener:window.addEventListener, createElement:()=>({style:{},setAttribute(){},remove(){}}),
         };
         const context = {
             window, document, sessionStorage:{getItem:k=>storage.get(k), setItem:(k,v)=>storage.set(k,v), removeItem:k=>storage.delete(k)},
             FormData, crypto:require('node:crypto').webcrypto, setTimeout(){}, clearTimeout(){},
-            INVENTORY_API_URL:'api_inventory.php', currentTab:'US', currentSearchTerm:'test', currentDateFilter:null,
+            INVENTORY_API_URL:'api_inventory.php', currentTab:tab, currentSearchTerm:'test', currentDateFilter:null,
+            returnInventory(id){opened.push(['return',id]);}, checkSelection(){},executeBatchMove(){opened.push('batchReturn');},
             currentPage:2, inventoryScreenLocked:()=>false, inventoryListReady:true, rowVersionFor:()=>version,
             switchTab(){}, editItemById(id) {opened.push(id);}, toggleModalFields(){}, alert(){},
             apiFetch: async (_, {body}) => {
@@ -51,7 +58,7 @@ function browser() {
             if (url === 'login.php?unlock=1') return Response.json({csrf:'fresh form'});
             return context.apiFetch(url, opts);
         };
-        fields.tab_US = {};
+        fields['tab_' + tab] = {};
         vm.runInNewContext(source, context);
         return {drafts:window.inventoryDrafts, fields, events, type(id, value) {
             fields[id].value = value;
@@ -150,4 +157,42 @@ test('returning online retries the pending draft but never a cancelled edit', as
     await editor.events.online();
     await editor.drafts.flush();
     assert.equal(app.server.size,0);
+});
+
+test('offline return submission keeps the latest fee and quantity through unlock', async () => {
+    const app = browser(), current = app.page(4,'PARTS_SOLD');
+    current.type('returnQty','1');
+    current.type('returnExpense','5.00');
+    await current.drafts.flush();
+    app.network(false);
+    current.type('returnExpense','8.60');
+    current.drafts.deferReturn();
+    assert.equal(await current.drafts.syncAfterUnlock(),false);
+    app.network(true);
+    assert.equal(await current.drafts.syncAfterUnlock(),true);
+    const next = app.page(4,'PARTS_SOLD');
+    await next.drafts.restore();
+    assert.deepEqual(app.opened,[['return',3]]);
+    assert.equal(next.fields.returnQty.value,'1');
+    assert.equal(next.fields.returnExpense.value,'8.60');
+    next.drafts.close('returnFields');
+    await next.drafts.flush();
+    assert.equal(app.server.size,0);
+});
+
+test('batch return drafts preserve fees by record and refuse changed versions', async () => {
+    const app = browser(), current = app.page(4,'SOLD');
+    current.fields.returnFields.dataset.saleId = '';
+    current.type('returnFee_5','2.00');
+    current.type('returnFee_3','4.57');
+    await current.drafts.flush();
+    const conflict = app.page(5,'SOLD');
+    await conflict.drafts.restore();
+    assert.equal(conflict.fields.draftConflict.open,true);
+    assert.deepEqual(app.opened,[]);
+    const next = app.page(4,'SOLD');
+    await next.drafts.restore();
+    assert.deepEqual(app.opened,['batchReturn']);
+    assert.equal(next.fields.returnFee_3.value,'4.57');
+    assert.equal(next.fields.returnFee_5.value,'2.00');
 });

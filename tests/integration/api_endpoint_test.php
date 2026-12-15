@@ -362,7 +362,30 @@ test('inventory searches match literal part numbers and percent signs', function
             $result = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies));
             assert_same('success', $result['status']);
             assert_same($count, count($result['data']));
+            assert_same($count, $result['summary']['total_count']);
+            assert_same($count, (int)$result['summary']['tf']);
         }
+
+        $pdo->exec("INSERT INTO inventory_items (user_id, service_no, status, quantity, cost_rmb, freight, collected_amount, status_date) VALUES
+            (10,'KIT-1','PARTS',2,100,3.45,0,'2026-11-18'),
+            (10,'KIT-2','PARTS',4,200,6.55,0,'2026-12-01'),
+            (20,'KIT-3','PARTS',8,500,50,0,'2026-11-20')");
+        $query = $baseUrl . '/api_inventory.php?action=list&status=PARTS&keyword=KIT&limit=1';
+        $page = endpoint_json(endpoint_http_request($query . '&page=2', 'GET', null, [], $cookies));
+        assert_same(1, count($page['data']));
+        assert_same(2, (int)$page['total']);
+        assert_same(6, $page['summary']['total_count']);
+        assert_same(300, (int)$page['summary']['tc']);
+        assert_same(10.0, (float)$page['summary']['tf']);
+        assert_same(-310, (int)$page['summary']['tp']);
+
+        $month = endpoint_json(endpoint_http_request($query . '&dateFilter=2026-11', 'GET', null, [], $cookies));
+        assert_same(1, (int)$month['total']);
+        assert_same(2, $month['summary']['total_count']);
+        assert_same(3.45, $month['summary']['tf']);
+        assert_same(100, (int)$month['summary']['tc']);
+        assert_same(6, $month['summary']['years']['2026年']['count']);
+        assert_same(4, $month['summary']['months']['2026年12月']['count']);
     });
 });
 

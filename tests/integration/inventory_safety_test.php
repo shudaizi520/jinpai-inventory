@@ -431,3 +431,183 @@ test('a masked save without unlocking preserves unavailable financial fields', f
         assert_same(['cost_rmb'=>'400.00', 'freight'=>'40.00', 'collected_amount'=>'500.00'], $after);
     });
 });
+
+test('sold parts resize and partial returns conserve stock and cents within the dispatch lot', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $post = function (array $data) use ($baseUrl, &$cookies, $session): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        $pdo->exec("UPDATE inventory_items SET cost_rmb=100, freight=10 WHERE user_id=10 AND status='PARTS'");
+        $item = $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND status='PARTS'")->fetch();
+        assert_same('success', $post(['action'=>'dispatch_part','id'=>$item['id'],'row_version'=>1,
+            'dispatch_qty'=>2,'receiver'=>'buyer','unit_collected'=>'79.90'])['status']);
+        $sale = fn () => $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND status='PARTS_SOLD'")->fetch();
+        $resize = function (int $n) use ($sale,$post): array {
+            $row = $sale();
+            return $post(['action'=>'save','id'=>$row['id'],'row_version'=>$row['row_version'],'service_no'=>$row['service_no'],
+                'status'=>'PARTS_SOLD','quantity'=>$n,'receiver'=>'buyer','collected_amount'=>79.90*$n]);
+        };
+        $balance = function (int $sold) use ($pdo): void {
+            $s = $pdo->query("SELECT SUM(quantity),SUM(IF(status='PARTS_SOLD',quantity,0)),SUM(cost_rmb),SUM(freight)
+                FROM inventory_items WHERE user_id=10 AND service_no='OWNER-A-PART'")->fetch(PDO::FETCH_NUM);
+            assert_same(['3',(string)$sold,'100.00','10.00'],array_map('strval',$s));
+        };
+        $return = ['action'=>'update_status','id'=>$sale()['id'],'row_version'=>1,'status'=>'PARTS','return_qty'=>1];
+        assert_same('error',$post(['return_qty'=>3]+$return)['status']);
+        assert_same('success',$post($return)['status'],'return');
+        $balance(1);
+        assert_same('79.90',$sale()['collected_amount']);
+        assert_same('error',$post($return)['status'],'return');
+        assert_same('success',$resize(3)['status'],'increase');
+        $balance(3);
+        assert_same('success',$resize(1)['status'],'decrease');
+        $balance(1);
+        $pdo->exec("INSERT INTO inventory_items(user_id,service_no,status,quantity) VALUES (10,'OWNER-A-PART','PARTS',20)");
+        $before = $pdo->query("SELECT * FROM inventory_items ORDER BY id")->fetchAll();
+        assert_same('error',$resize(4)['status']);
+        assert_same($before,$pdo->query("SELECT * FROM inventory_items ORDER BY id")->fetchAll());
+        assert_same('success',$resize(3)['status'],'increase');
+        assert_same('100.00',$sale()['cost_rmb']);
+        assert_same('10.00',$sale()['freight']);
+    });
+});
+
+test('cross-month returns preserve original profit, reverse it this month and keep resale separate', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE users SET lock_tab_sold=0 WHERE id=10");
+        $pdo->exec("UPDATE inventory_items SET status_date=DATE_SUB(CURRENT_DATE(),INTERVAL 1 MONTH) WHERE user_id=10 AND status='SOLD'");
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $post = function (array $data) use ($baseUrl, &$cookies, $session): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $data, $cookies, $session['csrf']));
+        };
+        $list = function (string $filter='') use ($baseUrl,&$cookies): array {
+            return endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=list&status=SOLD'.$filter, 'GET',null,[],$cookies))['summary'];
+        };
+        $id = $pdo->query("SELECT id FROM inventory_items WHERE user_id=10 AND status='SOLD'")->fetchColumn();
+        $old = $pdo->query("SELECT DATE_FORMAT(CURRENT_DATE() - INTERVAL 1 MONTH,'%Y年%m月')")->fetchColumn();
+        $now = $pdo->query("SELECT DATE_FORMAT(CURRENT_DATE(),'%Y年%m月')")->fetchColumn();
+        assert_same('success',$post(['action'=>'update_status','id'=>$id,'row_version'=>1,'status'=>'CN_WH','return_expense'=>'5.50'])['status']);
+        $s = $list();
+        assert_same(60,(int)$s['months'][$old]['profit']);
+        assert_same(-65.5,$s['months'][$now]['profit']);
+        assert_same(1,$s['months'][$now]['returned']);
+        assert_same(-5.5,$s['tp']);
+        assert_same(60,(int)$list('&dateFilter='.rawurlencode($old))['tp']);
+        assert_same([], $list('&keyword=NOT-FOUND')['months']);
+        assert_same('success',$post(['action'=>'save','id'=>$id,'row_version'=>2,'service_no'=>'OWNER-A-SOLD',
+            'status'=>'SOLD','quantity'=>1,'receiver'=>'new','collected_amount'=>550,'freight'=>40])['status']);
+        $s = $list();
+        assert_same(60,(int)$s['months'][$old]['profit']);
+        assert_same(44.5,$s['months'][$now]['profit']);
+        assert_same(104.5,$s['tp']);
+        assert_same('success',$post(['action'=>'batch_update_status','ids'=>(string)$id,
+            'versions'=>json_encode([$id=>3]),'status'=>'CN_WH'])['status']);
+        assert_same(-65.5,$list()['months'][$now]['profit']);
+        assert_same(2,$list()['months'][$now]['returned']);
+    });
+});
+
+test('legacy sold lots require a unique source and spreadsheet returns use the same monthly allocation', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec("UPDATE users SET lock_tab_parts_sold=0 WHERE id=10");
+        $pdo->exec("UPDATE inventory_items SET batch_no='B' WHERE user_id=10 AND status='PARTS'");
+        $pdo->exec("INSERT INTO inventory_items(user_id,service_no,status,batch_no,quantity,cost_rmb,freight,receiver,collected_amount,status_date)
+            VALUES (10,'OWNER-A-PART','PARTS_SOLD','B',2,10.01,2.01,'A',20,DATE_SUB(CURRENT_DATE(), INTERVAL 1 MONTH)),
+                   (10,'OWNER-A-PART','PARTS','B',5,50,20,'',0,CURRENT_DATE())");
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $sale = fn () => $pdo->query("SELECT * FROM inventory_items WHERE user_id=10 AND status='PARTS_SOLD'")->fetch();
+        $import = function (int $n) use ($sale, $baseUrl, &$cookies, $session): array {
+            return safety_import($baseUrl, [['编号'=>'OWNER-A-PART','状态'=>'已售配件','数量'=>$n]+safety_import_reference($sale())], $cookies, $session['csrf']);
+        };
+        assert_same('error',$import(3)['status']);
+        assert_same(2, (int)$sale()['quantity']);
+        assert_same('success',$import(1)['status']);
+        assert_same('5.01',$sale()['cost_rmb']);
+        assert_same('1.01',$sale()['freight']);
+        $url = $baseUrl.'/api_inventory.php?action=list&status=PARTS_SOLD';
+        $s = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies))['summary'];
+        $old = $pdo->query("SELECT DATE_FORMAT(CURRENT_DATE() - INTERVAL 1 MONTH,'%Y年%m月')")->fetchColumn();
+        $now = $pdo->query("SELECT DATE_FORMAT(CURRENT_DATE(),'%Y年%m月')")->fetchColumn();
+        assert_same(7.98,$s['months'][$old]['profit']);
+        assert_same(-4,(int)$s['months'][$now]['profit']);
+        assert_same(3.98,$s['tp']);
+        assert_same('success',$import(2)['status']);
+        assert_same('10.01',$sale()['cost_rmb']);
+        assert_same('2.01',$sale()['freight']);
+        $s = endpoint_json(endpoint_http_request($url, 'GET', null, [], $cookies))['summary'];
+        assert_same(7.98,$s['months'][$old]['profit']);
+        assert_same(0,(int)$s['months'][$now]['profit']);
+        assert_same(1,$s['months'][$now]['returned']);
+    });
+});
+
+test('manual sales never infer stock from one matching purchase and require a current selection', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $post = function (array $fields) use ($session, $baseUrl, &$cookies) {
+            return endpoint_json(endpoint_form_request($baseUrl.'/api_inventory.php', $fields, $cookies, $session['csrf']));
+        };
+        $pdo->exec("INSERT INTO inventory_items(user_id,service_no,status,quantity,cost_rmb,freight,receiver,collected_amount,status_date)
+            VALUES (10,'OWNER-A-PART','PARTS_SOLD',2,40,1,'A',100,CURRENT_DATE())");
+        $id = (int)$pdo->lastInsertId();
+        $stock = (int)$pdo->query("SELECT id FROM inventory_items WHERE user_id=10 AND status='PARTS'")->fetchColumn();
+        $save = ['action'=>'save','service_no'=>'OWNER-A-PART','id'=>$id,'row_version'=>1,'status'=>'PARTS_SOLD','quantity'=>3,'receiver'=>'A'];
+        assert_same('error',$post($save)['status']);
+        $options = $post(['action'=>'part_sources','id'=>$id,'row_version'=>1])['data'];
+        assert_same([$stock],array_map('intval',array_column($options,'id')));
+        assert_false(isset($options[0]['cost_rmb']));
+        assert_same('error',$post($save+['source_id'=>$stock,'source_version'=>2])['status']);
+        assert_same('error',$post($save+['source_id'=>$id,'source_version'=>1])['status']);
+        assert_same(3,(int)$pdo->query("SELECT quantity FROM inventory_items WHERE id=$stock")->fetchColumn());
+        assert_same('success',$post($save+['source_id'=>$stock,'source_version'=>1])['status']);
+        assert_same(2,(int)$pdo->query("SELECT quantity FROM inventory_items WHERE id=$stock")->fetchColumn());
+        assert_same($stock,(int)$pdo->query("SELECT part_origin_id FROM inventory_items WHERE id=$id")->fetchColumn());
+    });
+});
+
+test('restoring quantities preserves the original receipt after repeated rounding, including spreadsheet changes', function (): void {
+    endpoint_database(function (PDO $pdo,string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        foreach ([[3,'100.00',2],[100,'999.50',1]] as [$qty,$amount,$keep]) {
+            $pdo->exec("INSERT INTO inventory_items(user_id,service_no,status,quantity,cost_rmb,freight,receiver,collected_amount,status_date)
+                VALUES(10,'odd-$qty','PARTS_SOLD',$qty,60.01,5.01,'A',$amount,DATE_SUB(CURRENT_DATE(),INTERVAL 1 MONTH))");
+            $id = (int)$pdo->lastInsertId();
+            $sale = fn()=>$pdo->query("SELECT * FROM inventory_items WHERE id=$id")->fetch();
+            $row = ['编号'=>"odd-$qty",'状态'=>'已售配件'];
+            foreach ([$keep, $qty, $keep, $qty] as $n) {
+                assert_same('success',safety_import($baseUrl,[$row+['数量'=>$n]+safety_import_reference($sale())],$cookies,$session['csrf'])['status']);
+            }
+            assert_same($amount,$sale()['collected_amount']);
+            assert_same('60.01',$sale()['cost_rmb']);
+            assert_same('5.01',$sale()['freight']);
+            assert_same('0.00',$pdo->query("SELECT SUM(profit) FROM inventory_sale_adjustments WHERE entry_kind='movement' AND service_no='odd-$qty'")->fetchColumn());
+        }
+    });
+});
+
+test('batch fees are atomic, per recorded sale and visible on the corresponding audit entry', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $cookies = $session['cookies'];
+        $pdo->exec("UPDATE inventory_items SET status='SOLD',receiver='client',status_date=CURRENT_DATE() WHERE user_id=10 AND status IN ('US','SOLD')");
+        [$a,$b] = $pdo->query("SELECT id FROM inventory_items WHERE status='SOLD' AND user_id=10 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+        $post = function (array $fees) use ($baseUrl,$session,&$cookies,$a,$b) {
+            $data = ['action'=>'batch_update_status','ids'=>"$a,$b",'versions'=>json_encode([$a=>1,$b=>1]),'status'=>'CN_WH','return_expenses'=>json_encode($fees)];
+            return endpoint_json(endpoint_form_request($baseUrl.'/api_inventory.php',$data,$cookies,$session['csrf']));
+        };
+        assert_same('error',$post([$a=>'4.57',$b=>'-1'])['status']);
+        assert_same('error',$post([$a=>'4.57',99999=>'3'])['status']);
+        assert_same('success',$post([$a=>'4.57',$b=>'2'])['status']);
+        $events=endpoint_json(endpoint_http_request($baseUrl.'/api_inventory.php?action=list_audit_events','GET',null,[],$cookies))['data']['events'];
+        $fees=array_column($events,'return_expense','entity_id');
+        assert_same('4.57',$fees[$a]);
+        assert_same('2.00',$fees[$b]);
+        assert_same('6.57',$pdo->query('SELECT SUM(expense) FROM inventory_sale_adjustments')->fetchColumn());
+    });
+});

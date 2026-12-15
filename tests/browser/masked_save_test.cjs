@@ -12,7 +12,7 @@ const exportCode = source.slice(source.indexOf('function inventoryScaledAmount('
 
 for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
     test(`save marks ${cost === '***' ? 'masked' : 'visible'} financial fields for the correct retry behavior`, async () => {
-        let payload;
+        let payload, restored;
         class BrowserFormData extends FormData {
             constructor() {
                 super();
@@ -22,7 +22,13 @@ for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
         }
         const page = vm.createContext({
             FormData: BrowserFormData,
-            document: {getElementById: () => ({})}, alert() {}, closeModal() {}, loadData() {},
+            window: {}, setTimeout() {},
+            document: {
+                getElementById: () => ({classList:{remove(){}}}),
+                querySelectorAll: selector => selector === '.row-checkbox:checked' ? [{value:'3'}, {value:'5'}] : [],
+            },
+            alert(message) {throw new Error(message);},
+            loadData(ids) {restored=ids;},
             submitInventoryMutation: async (_, init) => { payload = init.body; return {json: async () => ({status: 'success'})}; },
         });
         vm.runInContext(`
@@ -33,6 +39,7 @@ for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
         `, page);
         await vm.runInContext('saveItem({preventDefault(){}, target:{querySelector(){return null;}}})', page);
         assert.equal(payload.get('preserve_cost'), expected);
+        assert.deepEqual(Array.from(restored), ['3','5']);
     });
 }
 
@@ -260,4 +267,41 @@ test('import accepts the sold and repair labels from the inventory tabs', () => 
     const worksheet = XLSX.utils.aoa_to_sheet([['状态'],['已售出'],[' 维修中 '],['已售配件'],['其他']]);
     const rows = vm.runInNewContext(fn + '\nreadInventoryImportRows(worksheet)', {worksheet, XLSX});
     assert.deepEqual(Array.from(rows, row => row['状态']), ['已售', '售后维修', '已售配件', '其他']);
+});
+
+test('sold part editor confirms inventory changes and maps zero to a full return', async () => {
+    let quantity = 1, response = false;
+    const writes = [], confirmations = [];
+    class EditForm extends FormData {
+        constructor() {
+            super();
+            for (const [k,v] of Object.entries({id:7,status:'PARTS_SOLD',quantity,row_version:5,unit_freight:'3.34',unit_collected:'79.90'})) this.set(k,v);
+        }
+    }
+    const page = vm.createContext({
+        fmtMoney:n=>Number(n).toFixed(2), FormData:EditForm, currentData:[{id:7,part_origin_id:7,service_no:'RAM',status:'PARTS_SOLD',quantity:2,cost_rmb:'***',freight:'6.67',collected_amount:'159.80'}],
+        document:{getElementById:()=>({})}, isFinanceUnlocked:false, INVENTORY_API_URL:'api_inventory.php',
+        sysConfirm:async (message, row, count)=>{ confirmations.push([message,count]); return response; },
+        submitInventoryMutation:async (_,opts)=>{writes.push(opts.body);return {json:async()=>({status:'error',message:'test'})};},
+        alert(message){assert.equal(message,'test');}
+    });
+    vm.runInContext(save, page);
+    const submit = () => vm.runInContext('saveItem({preventDefault(){}, target:{querySelector(){return null;}}})', page);
+    await submit();
+    assert.equal(writes.length,0);
+    assert.equal(confirmations[0][1],1);
+    response = {expense:'2.30'};
+    await submit();
+    assert.equal(writes[0].get('action'),'save');
+    assert.equal(writes[0].get('return_expense'),'2.30');
+    quantity=0;
+    await submit();
+    assert.equal(writes[1].get('action'),'update_status');
+    assert.equal(writes[1].get('status'),'PARTS');
+    assert.equal(writes[1].get('return_qty'),'2');
+    assert.equal(writes[1].get('row_version'),'5');
+    quantity=3;
+    await submit();
+    assert.match(confirmations.at(-1)[0],/扣减 1 件/);
+    assert.equal(writes[2].get('quantity'),'3');
 });

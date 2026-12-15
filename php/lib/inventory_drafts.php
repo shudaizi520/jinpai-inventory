@@ -36,7 +36,9 @@ function inventory_draft_request(PDO $pdo, array $user, array $owner, array $req
     $versions = $data['versions'] ?? null;
     $allowed = match ($mode) {
         'new', 'edit' => ['form_service_no','form_status','form_batch_no','form_quantity','form_config_desc',
-            'form_remarks','form_unit_cost','form_unit_freight','form_receiver','form_unit_collected'],
+            'form_remarks','form_unit_cost','form_unit_freight','form_receiver','form_unit_collected','form_return_expense'],
+        'return' => ['returnQty','returnExpense'],
+        'batchReturn' => array_map(static fn($id) => 'returnFee_' . $id, array_keys(is_array($versions) ? $versions : [])),
         'batch' => ['batch_batch_no','batch_config','batch_cost','batch_freight','batch_receiver','batch_remarks','batch_collected_amount'],
         'dispatch' => ['dispatch_qty','dispatch_unit_collected','dispatch_receiver'],
         default => throw new HttpException('草稿类型无效。', 400),
@@ -46,6 +48,10 @@ function inventory_draft_request(PDO $pdo, array $user, array $owner, array $req
         throw new HttpException('草稿字段无效。', 400);
     }
     require_status_access($tab, $user, $owner);
+    if (in_array($mode, ['return','batchReturn'], true)) {
+        if (!in_array($tab, ['SOLD','PARTS_SOLD'], true)) throw new HttpException('退回草稿仓库无效。',400);
+        require_status_access($tab === 'SOLD' ? 'CN_WH' : 'PARTS', $user, $owner);
+    }
     if (isset($fields['form_status'])) require_status_access($fields['form_status'], $user, $owner);
     if ((int) ($user[$mode === 'new' ? 'perm_add' : 'perm_edit'] ?? 0) !== 1) {
         throw new HttpException('当前账号已无权编辑这份草稿。', 403);
@@ -53,7 +59,7 @@ function inventory_draft_request(PDO $pdo, array $user, array $owner, array $req
     if ($mode === 'new') {
         $versions = [];
     } else {
-        $ids = parse_ids(implode(',', array_keys($versions)), $mode === 'batch' ? 50 : 1);
+        $ids = parse_ids(implode(',', array_keys($versions)), in_array($mode, ['batch','batchReturn'], true) ? 50 : 1);
         $versions = parse_version_map(json_encode($versions), $ids);
     }
     $unlocked = financial_session_is_unlocked($user, $owner);

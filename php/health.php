@@ -11,7 +11,7 @@ header('Content-Type: text/plain; charset=utf-8');
 try {
     $pdo = app_pdo();
     $statement = $pdo->prepare('SELECT COUNT(*) FROM schema_migrations WHERE version = ?');
-    $statement->execute([INVENTORY_SCHEMA_VERSION]);
+    $statement->execute([INVENTORY_RECEIPT_VERSION]);
     if ((int) $statement->fetchColumn() !== 1) {
         throw new RuntimeException('Expected database migration is missing.');
     }

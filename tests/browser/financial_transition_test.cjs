@@ -104,15 +104,15 @@ test('inventory-only staff never receive a cost verification prompt', async () =
 test('single and batch sales only submit a status change', async () => {
     const requests = [];
     const page = vm.createContext({
-        FormData, currentTab:'CN_WH', statusFlow:{CN_WH:{next:'SOLD'}},
+        window:{}, FormData, currentTab:'CN_WH', statusFlow:{CN_WH:{next:'SOLD'}},
         currentData:[{id:7, receiver:'buyer', collected_amount:'135.00', cost_rmb:'***'}],
-        document:{querySelectorAll:()=>[{value:'7', checked:true}], getElementById:()=>null},
+        document:{querySelectorAll:()=>[{value:'7', checked:true}], getElementById:id=>({textContent:id==='tab_CN_WH'?'国内仓':'已售出'})},
         apiFetch:async (_, {body})=>{ requests.push(body); return {json:async()=>({status:'success'})}; },
         INVENTORY_API_URL:'api_inventory.php', rowVersionFor:()=>1, versionMapFor:()=>'{"7":1}',
-        sysConfirm:async()=>true, loadData(){},
+        sysConfirm:async message=>{assert.match(message,/国内仓 → 已售出.*\n.*1 条/);return true;}, loadData(){},
     });
     const single = source.slice(source.indexOf('async function updateStatus('),source.indexOf('async function deleteItem('));
-    const batch = source.slice(source.indexOf('async function executeBatchMove('),source.indexOf('async function executeBatchDelete('));
+    const batch = source.slice(source.indexOf('function missingSaleFields('),source.indexOf('async function executeBatchDelete('));
     vm.runInContext(single + batch, page);
     await page.updateStatus(7,'SOLD');
     await page.executeBatchMove();
@@ -121,4 +121,29 @@ test('single and batch sales only submit a status change', async () => {
         assert.equal(body.get('status'),'SOLD');
         assert.equal(body.has('cost_rmb'),false);
     });
+});
+
+test('batch sale identifies each missing field and opens the first incomplete selected row without moving stock', async () => {
+    const rows = [
+        {id:1,service_no:'IGNORE', receiver:'', collected_amount:0},
+        {id:2,service_no:'A', receiver:'买家', collected_amount:'5'},
+        {id:3,service_no:'B', receiver:'买家', collected_amount:'0.00'},
+        {id:4,service_no:'C', receiver:'  ', collected_amount:'0.00'},
+    ];
+    const ids = ['2','3','4'];
+    const opened = [];
+    const page = vm.createContext({
+        currentData:rows, currentTab:'CN_WH', statusFlow:{CN_WH:{next:'SOLD'}},
+        editItem:(row, field)=>opened.push([row.id,field]),
+        document:{getElementById:()=>null,querySelectorAll:()=>ids.map(value=>({value,checked:true}))},
+    });
+    const sourceBatch = source.slice(source.indexOf('function missingSaleFields('),source.indexOf('async function executeBatchDelete('));
+    vm.runInContext(sourceBatch, page);
+    const gaps = page.saleGaps(ids);
+    assert.deepEqual(Array.from(gaps, gap=>[gap.row.service_no,gap.fields.join('、')]), [['B','收款金额'],['C','收货人、收款金额']]);
+    await page.executeBatchMove();
+    assert.deepEqual(opened,[[3,'form_unit_collected']]);
+    rows[2].collected_amount = '120.50';
+    await page.executeBatchMove();
+    assert.deepEqual(opened.at(-1),[4,'form_receiver']);
 });

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 // Execute the actual page functions; only the DOM and HTTP boundary are simulated.
 const source = fs.readFileSync(path.join(__dirname, '../../php/index.php'), 'utf8');
 const state = source.slice(source.indexOf('let lastKnownUpdate ='), source.indexOf('function rowVersionFor'));
-const manual = source.slice(source.indexOf('async function loadData()'), source.indexOf('function renderTable()'));
+const manual = source.slice(source.indexOf('async function loadData('), source.indexOf('function renderTable('));
 const polling = source.slice(source.indexOf('// === ⚡ 性能版静默刷新'), source.indexOf('setInterval(silentRefresh, 10000)'));
 
 function deferred() {
@@ -72,8 +72,10 @@ test('revoked finance grants mask cached prices even when revision is unchanged 
         throw new Error('offline');
     });
     page.run("isFinanceUnlocked=true; lastKnownUpdate='1'; currentData=[{id:1,cost_rmb:'10.00',freight:'1.00',profit:'9.00',collected_amount:'20.00'}]; summaryData={tc:10,tf:1,tp:9,total_count:1}");
+    page.run("Object.assign(document.getElementById('auditDetail'), {open:true, close(){this.open=false}})");
     await page.run('silentRefresh()');
     assert.equal(page.run('isFinanceUnlocked'), false);
+    assert.equal(page.run("document.getElementById('auditDetail').open"),false);
     assert.equal(page.run('currentData[0].cost_rmb'), '***');
     assert.equal(page.run('summaryData.tc'), '***');
     assert.equal(page.run('currentData[0].freight'), '1.00');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/security.php';
 
 const API_READ_ACTIONS = [
+    'part_sources',
     'heartbeat',
     'check_update',
     'list',
@@ -14,6 +15,7 @@ const API_READ_ACTIONS = [
 ];
 
 const API_KNOWN_ACTIONS = [
+    'part_sources',
     'inventory_draft',
     'heartbeat',
     'check_update',

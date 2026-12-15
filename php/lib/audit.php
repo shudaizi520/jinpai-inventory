@@ -5,7 +5,8 @@ require_once __DIR__ . '/security.php';
 
 const INVENTORY_AUDIT_FIELDS = [
     'service_no', 'batch_no', 'quantity', 'status', 'status_date', 'status_timestamp',
-    'config_desc', 'cost_rmb', 'freight', 'receiver', 'remarks', 'collected_amount',
+    'config_desc', 'cost_rmb', 'freight', 'receiver', 'remarks', 'collected_amount', 'part_origin_id',
+    'sale_basis_qty', 'sale_basis_amount',
 ];
 
 function inventory_audit_snapshot(array $item): array
@@ -81,11 +82,13 @@ function list_tenant_audit_events(PDO $pdo, int $tenantId, int $page, int $limit
     }
     $offset = ($page - 1) * $limit;
     $queryLimit = $limit + 1;
-    $statement = $pdo->prepare("SELECT event.*,
+    $statement = $pdo->prepare("SELECT event.*, movement.expense AS return_expense,
         CASE WHEN event.action_type = 'inventory.delete'
             AND NOT EXISTS (SELECT 1 FROM audit_events restored WHERE restored.source_event_id = event.id)
             THEN 1 ELSE 0 END AS can_restore
         FROM audit_events event
+        LEFT JOIN inventory_sale_adjustments movement ON movement.audit_id = event.id
+            AND movement.entry_kind = 'movement' AND movement.quantity < 0
         WHERE event.tenant_id = ?
         ORDER BY event.id DESC LIMIT {$queryLimit} OFFSET {$offset}");
     $statement->execute([$tenantId]);
@@ -127,6 +130,9 @@ function restore_deleted_inventory(PDO $pdo, int $tenantId, int $eventId, array 
         throw new HttpException('删除快照已损坏，无法恢复。', 409);
     }
     $authorize($snapshot);
+    if ($status === 'PARTS' && !$snapshot['part_origin_id']) {
+        $snapshot['part_origin_id'] = (int)$event['entity_id'];
+    }
     if (!in_array($status, ['REPAIR', 'REPAIR_DONE', 'PARTS', 'PARTS_SOLD'], true)) {
         $conflict = $pdo->prepare("SELECT id FROM inventory_items
             WHERE user_id = ? AND service_no = ?
@@ -136,13 +142,14 @@ function restore_deleted_inventory(PDO $pdo, int $tenantId, int $eventId, array 
     }
 
     $insert = $pdo->prepare('INSERT INTO inventory_items
-        (user_id, service_no, batch_no, quantity, status, status_date, status_timestamp, config_desc, cost_rmb, freight, receiver, remarks, collected_amount)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        (user_id, service_no, batch_no, quantity, status, status_date, status_timestamp, config_desc, cost_rmb, freight, receiver, remarks, collected_amount, part_origin_id, sale_basis_qty, sale_basis_amount)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     $insert->execute([
         $tenantId, $serviceNo, $snapshot['batch_no'], $snapshot['quantity'], $status,
         $snapshot['status_date'], $snapshot['status_timestamp'], $snapshot['config_desc'],
         $snapshot['cost_rmb'], $snapshot['freight'], $snapshot['receiver'], $snapshot['remarks'],
-        $snapshot['collected_amount'],
+        $snapshot['collected_amount'], $snapshot['part_origin_id'],
+        $snapshot['sale_basis_qty'], $snapshot['sale_basis_amount'],
     ]);
     $newId = (int) $pdo->lastInsertId();
     $restored = $snapshot;
