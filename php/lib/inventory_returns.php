@@ -9,7 +9,7 @@ require_once __DIR__ . '/audit.php';
  * the sale date. Undo the change on that date, then book it on the movement date.
  * This also works for pre-upgrade sales, without replaying stale audit snapshots.
  */
-function record_inventory_change(PDO $pdo, int $owner, array $actor, string $action, array $before, array $after, float $expense = 0): void
+function record_inventory_change(PDO $pdo, int $owner, array $actor, string $action, array $before, array $after): void
 {
     $auditId = record_audit_event($pdo, $owner, $actor, $action, 'inventory', (int)$before['id'], $before, $after);
     if (!in_array($before['status'], ['SOLD','PARTS_SOLD'], true)) return;
@@ -23,22 +23,22 @@ function record_inventory_change(PDO $pdo, int $owner, array $actor, string $act
     $common = [$auditId, $owner, $before['status'], $before['service_no'], $before['batch_no'],
         $before['config_desc'], $before['receiver'], $before['remarks']];
     $insert = $pdo->prepare("INSERT INTO inventory_sale_adjustments
-        (audit_id,user_id,status,service_no,batch_no,config_desc,receiver,remarks,entry_kind,status_date,quantity,profit,expense)
-        VALUES (?,?,?,?,?,?,?,?,'original',?,?,?,0),
-               (?,?,?,?,?,?,?,?,'movement',CURRENT_DATE(),?,?,?)");
-    $insert->execute(array_merge($common, [$before['status_date'], -$delta, -$profit], $common, [$delta, $profit, $expense]));
+        (audit_id,user_id,status,service_no,batch_no,config_desc,receiver,remarks,entry_kind,status_date,quantity,profit)
+        VALUES (?,?,?,?,?,?,?,?,'original',?,?,?),
+               (?,?,?,?,?,?,?,?,'movement',CURRENT_DATE(),?,?)");
+    $insert->execute(array_merge($common, [$before['status_date'], -$delta, -$profit], $common, [$delta, $profit]));
 }
 
 /** Apply the same search and history scope to adjustments as to the live sales. */
 function apply_sale_adjustments(PDO $pdo, array &$summary, string $periodWhere, array $params, string $dateFilter): void
 {
+    // Legacy expenses were deducted on return. New freight is included in stock cost instead.
     $stmt = $pdo->prepare("SELECT LEFT(status_date,7) AS m, SUM(quantity) AS qty, SUM(profit-expense) AS net,
-        SUM(IF(entry_kind='movement' AND quantity<0,-quantity,0)) AS returned, SUM(expense) AS expense
+        SUM(IF(entry_kind='movement' AND quantity<0,-quantity,0)) AS returned
         FROM inventory_sale_adjustments $periodWhere GROUP BY m");
     $stmt->execute($params);
     $summary['net_count'] = $summary['total_count'];
     $summary['returned'] = 0;
-    $summary['expense'] = 0;
     $datePrefix = str_replace(['年','月'], ['-',''], $dateFilter);
     foreach ($stmt as $row) {
         $month = (string)$row['m'];
@@ -49,14 +49,12 @@ function apply_sale_adjustments(PDO $pdo, array &$summary, string $periodWhere, 
             $period['count'] = ($period['count'] ?? 0) + (int)$row['qty'];
             $period['profit'] = round(($period['profit'] ?? 0) + (float)$row['net'], 2);
             $period['returned'] = ($period['returned'] ?? 0) + (int)$row['returned'];
-            $period['expense'] = round(($period['expense'] ?? 0) + (float)$row['expense'], 2);
             unset($period);
         }
         if (str_starts_with($month, $datePrefix)) {
             $summary['net_count'] += (int)$row['qty'];
             $summary['tp'] = round($summary['tp'] + (float)$row['net'], 2);
             $summary['returned'] += (int)$row['returned'];
-            $summary['expense'] = round($summary['expense'] + (float)$row['expense'], 2);
         }
     }
 }
@@ -65,9 +63,9 @@ function return_expense(mixed $value): float
 {
     if ($value === '') return 0.0;
     if ((!is_numeric($value)) || !preg_match('/^[0-9]+(?:[.][0-9]{1,2})?$/D', (string)$value)) {
-        throw new HttpException('退货费用须为非负金额，最多两位小数。', 400);
+        throw new HttpException('退货运费须为非负金额，最多两位小数。', 400);
     }
-    return bounded_money($value, '额外退货费用');
+    return bounded_money($value, '退货运费');
 }
 
 /** Source choices are suggestions only. A write must recheck the selected row under lock. */
@@ -114,7 +112,7 @@ function scaled_sale_receipt(array $sale, int $qty): float
 }
 
 /** Called under the tenant mutation lock. The caller saves the sold side in the same transaction. */
-function resize_sold_part(PDO $pdo, int $owner, array $actor, array $sold, int $qty, ?array $selection = null): array
+function resize_sold_part(PDO $pdo, int $owner, array $actor, array $sold, int $qty, ?array $selection = null, float $expense = 0): array
 {
     $old = (int)$sold['quantity'];
     $delta = $qty - $old;
@@ -136,6 +134,7 @@ function resize_sold_part(PDO $pdo, int $owner, array $actor, array $sold, int $
             $result[$field] = $split['dispatched'];
             $back[$field] = $split['remaining'];
         }
+        $back['cost_rmb'] = bounded_money($back['cost_rmb'] + $expense, '回仓成本');
         $stmt = $pdo->prepare("INSERT INTO inventory_items
             (user_id,part_origin_id,service_no,batch_no,quantity,status,status_date,status_timestamp,config_desc,cost_rmb,freight,receiver,remarks,collected_amount)
             VALUES (?,?,?,?,?,'PARTS',CURRENT_DATE(),CURRENT_TIMESTAMP(),?,?,?,?,?,?)");

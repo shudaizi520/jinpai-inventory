@@ -292,6 +292,14 @@ test('drafts survive a new login, respect current access and expire without touc
         $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
         $id = (int) $pdo->query("SELECT id FROM inventory_items WHERE service_no='OWNER-A-ITEM'")->fetchColumn();
         $draft = ['mode'=>'edit','tab'=>'US','versions'=>[$id=>1], 'fields'=>['form_remarks'=>'一半', 'form_unit_cost'=>'17', 'form_status'=>'US']];
+        $selection = [$id=>1, $id+10=>7];
+        assert_same('success', $request($session, 'put', $draft + ['selection'=>$selection], 'c')['status']);
+        $edit = $request($session, 'get', null, 'c')['draft'];
+        assert_same([$id=>1], $edit['versions']);
+        assert_same($selection, $edit['selection'] ?? null);
+        foreach (['bad', [$id=>0], array_fill(1,51,1)] as $invalid) {
+            assert_same('error', $request($session, 'put', $draft + ['selection'=>$invalid], 'c')['status']);
+        }
         assert_same('success', $request($session, 'put', $draft)['status']);
         assert_same(null, $request($session, 'get', null, 'b')['draft']);
         $session = endpoint_login($baseUrl, 'endpoint-worker-a', 'EndpointOwner12!');

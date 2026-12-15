@@ -115,7 +115,7 @@ if ($is_initial_admin) {
         .ws-user span { max-width:12vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .ws-user:hover, .ws-files:hover { background:var(--ws-soft); }
         .ws-main { display:flex; flex:1; min-height:0; padding:24px var(--ws-edge) 16px; }
-        .ws-panel { display:flex; flex-direction:column; min-width:0; width:100%; background:var(--ws-surface); border:1px solid var(--ws-line); border-radius:16px; overflow:hidden; }
+        .ws-panel { display:flex; flex-direction:column; min-width:0; width:100%; background:var(--ws-surface); border:1px solid var(--ws-line); border-radius:16px; overflow:hidden auto; }
         .ws-bar { flex:none; padding:16px; justify-content:space-between; gap:16px; }
         .ws-bar button, .ws-menu button { white-space:nowrap; font-weight:500; }
         .ws-tabs { background:var(--ws-canvas); padding:4px; border-radius:10px; gap:4px; }
@@ -135,21 +135,18 @@ if ($is_initial_admin) {
         .ws-add:hover { background:var(--ws-button-hover); }
         .ws-menu { position:fixed; z-index:30; background:var(--ws-surface); border-radius:12px; border:1px solid var(--ws-line); box-shadow:0 8px 24px #1e293b1a; padding:4px; min-width:10rem; }
         .ws-menu button { display:flex; align-items:center; gap:12px; width:100%; padding:12px; border-radius:8px; background:var(--ws-surface); color:var(--ws-text); font:500 14px/20px system-ui; white-space:nowrap; }
-        .ws-menu button:hover, .ws-row button:hover, .ws-menu .ws-delete { color:var(--ws-red); background:var(--ws-soft); }
+        .ws-menu button:hover, .ws-menu .ws-delete { color:var(--ws-red); background:var(--ws-soft); }
         .ws-row { display:flex; justify-content:center; align-items:center; gap:4px; }
-        .ws-row > button { padding:8px; border-radius:6px; color:var(--ws-text); }
         .ws-scroll th { background:var(--ws-soft); font-weight:500; color:var(--ws-text); border-block:1px solid var(--ws-line); padding:12px; }
         .ws-scroll td:not([colspan]) { height:56px; padding:8px 12px; }
-        .ws-scroll tbody tr:hover,.ws-scroll tbody tr:has(:checked) { background:var(--ws-soft); }
+        .ws-scroll tbody tr:has(.ws-code):hover { background:var(--ws-soft); }
         .ws-scroll .ws-details { display:none; }
         .ws-empty { display:flex; align-items:center; flex-direction:column; gap:8px; padding:clamp(32px,14vh,160px) 16px; color:var(--ws-dim); font-weight:400; }
         .ws-empty svg { width:160px; fill:none; stroke-linejoin:round; stroke-linecap:round; }
         .ws-empty h2 { color:var(--ws-ink); font:600 18px/28px system-ui; margin-top:16px; }
-        .ws-empty button { color:var(--ws-red); padding:8px 12px; font-weight:500; }
         .ws-footer { justify-content:space-between; flex-wrap:wrap; color:var(--ws-dim); border-top:1px solid var(--ws-line); padding:16px 24px; }
         .ws-footer b { color:var(--ws-ink); font-weight:600; }
         #wsTotals { flex-wrap:wrap; gap:16px; }
-        #wsTotals button { color:var(--ws-red); }
         .periods small { grid-column:1/-1; color:var(--ws-dim); font-size:12px; }
         #returnFields { margin-top:16px; text-align:left; font-size:14px; }
         #returnFields label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:10px 0; }
@@ -164,9 +161,6 @@ if ($is_initial_admin) {
         #sourceOptions label:has(:checked) { background:var(--ws-pink); border-color:var(--ws-red); }
         #sourceOptions input { accent-color:var(--ws-red); flex:none; }
         #sysConfirmBox { max-height:95dvh; overflow-y:auto; overflow-wrap:anywhere; }
-        #batchSaleGaps:not(:empty) { display:flex; flex:0 0 100%; flex-wrap:wrap; gap:6px; max-height:18dvh; overflow:auto; }
-        #batchSaleGaps button { max-width:100%; padding:5px 10px; border-radius:7px; border:1px solid var(--ws-accent-line); background:var(--ws-surface); color:var(--ws-red); text-align:left; overflow-wrap:anywhere; }
-        #batchSaleGaps button:hover { border-color:currentColor; }
         #statsSummaryPanel { max-height:30dvh; }
         .ws-main [hidden] { display:none !important; }
         .ws-head button:focus-visible,.ws-main button:focus-visible { outline:2px solid var(--ws-red); outline-offset:2px; }
@@ -201,27 +195,26 @@ if ($is_initial_admin) {
             .ws-tools > * { flex:1; }
             .ws-tools .ws-search { flex-basis:100%; }
             .ws-files { width:100%; }
-            .ws-footer { padding:12px; gap:4px; }
+            .ws-footer { padding:8px 12px; gap:4px; }
             #wsTotals { gap:4px 12px; font-size:12px; }
             .ws-scroll table, .ws-scroll tbody, .ws-scroll thead, .ws-scroll thead tr { display:block; }
             .ws-scroll th:not(:has(input)) { display:none; }
-            .ws-scroll th:has(input) { display:flex; align-items:center; gap:12px; width:100%; }
+            .ws-scroll th:has(input) { display:flex; align-items:center; gap:16px; width:100%; padding-inline:16px; }
             .ws-scroll th:has(input)::after { content:"全选"; }
             #tableBody tr:not(:has([colspan])) { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:4px 12px; padding:12px; }
             #tableBody td { display:none; }
             #tableBody td[colspan] { display:block; }
             #tableBody td:not([colspan]) { padding:0; height:auto; width:auto; min-width:0; white-space:normal; overflow-wrap:anywhere; max-width:none; }
-            #tableBody td:has(input) { display:flex; grid-area:1/1; }
+            #tableBody td:has(input) { display:flex; justify-content:center; grid-area:1/1; }
             #tableBody .ws-code { display:block; grid-area:1/2; }
             #tableBody .ws-date { display:block; grid-area:2/2; text-align:left; font-size:12px; }
             #tableBody .ws-value { display:grid; grid-area:1/3; }
             #tableBody .ws-value::before { content:attr(data-label); font-size:12px; font-weight:400; color:var(--ws-dim); }
             #tableBody .ws-operation { display:block; grid-area:2/3; }
             #tableBody .ws-row { justify-content:flex-end; }
-            #tableBody .ws-row > button { padding:4px; }
             #tableBody .ws-index { display:block; grid-area:2/1; }
             .ws-index span { display:none; }
-            .ws-index .ws-details { display:block; color:var(--ws-text); padding:4px 0; }
+            .ws-index .ws-details { display:grid; place-items:center; }
             .ws-details[aria-expanded=true] svg { transform:rotate(180deg); }
             #tableBody tr:has([aria-expanded=true].ws-details) td[data-label]:not(.ws-value) { display:flex; grid-column:2/-1; gap:8px; justify-content:space-between; text-align:right; }
             #tableBody td[data-label]:not(.ws-value)::before { content:attr(data-label); white-space:nowrap; color:var(--ws-dim); }
@@ -251,7 +244,7 @@ if ($is_initial_admin) {
         #draftConflict::backdrop { background:#0f172a66 }
         #draftConflict h3 { font-size:17px; font-weight:600; margin-bottom:10px }
         #draftConflict pre { margin:16px 0; padding:12px; background:var(--ws-soft); white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit }
-        #draftConflict form { display:flex; gap:20px; justify-content:flex-end }
+        #draftConflict form { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end }
         #auditDetail { margin:auto; width:min(460px,94vw); max-height:90dvh; overflow:auto; border:0; border-radius:16px; padding:22px; color:var(--ws-ink); font-size:14px }
         #auditDetail::backdrop { background:#0f172a66 }
         #auditDetail h3 { font-size:17px; font-weight:600; overflow-wrap:anywhere }
@@ -259,7 +252,7 @@ if ($is_initial_admin) {
         #auditDetail dl div { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--ws-line) }
         #auditDetail dd { font-variant-numeric:tabular-nums; text-align:right; overflow-wrap:anywhere }
     </style>
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.4">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.9">
 </head>
 <body data-draft-owner="<?= (int) $owner_id ?>-<?= (int) $currentUser['id'] ?>" class="text-slate-800 antialiased selection:bg-[#8B0000] selection:text-white">
     <script>
@@ -491,6 +484,7 @@ if ($is_initial_admin) {
         <path id="ws-register" d="M15 21a6 6 0 0 0-6-6H8a6 6 0 0 0-6 6M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM19 6v6m-3-3h6"/>
         <path id="ws-setting" d="M4 6h6m5 0h5M4 18h3m5 0h8M10 4h5v4h-5zM7 16h5v4H7z"/>
         <path id="ws-logout" d="M10 3H4v18h6M9 12h12m-5-5 5 5-5 5"/>
+        <path id="ws-edit" d="m15 5 4 4M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1z"/>
         <path id="ws-move" d="M4 12h16m-6-6 6 6-6 6"/>
         <path id="ws-back" d="M4 9h11a6 6 0 0 1 0 12h-3M9 4 4 9l5 5"/>
         <path id="ws-trash" d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
@@ -580,19 +574,19 @@ if ($is_initial_admin) {
                 </div>
             </div>
             <?php if($perm_edit == 1 || $perm_delete == 1): ?>
-            <div id="batchActionPanel" class="hidden flex flex-wrap items-center gap-3 px-4 py-2 bg-red-50 text-sm">
-                <span class="font-bold text-[#8B0000]">已选 <span id="selectedCount">0</span> 项</span>
-                <div class="w-[1px] h-3 bg-[#F8B4B4] mx-1"></div>
+            <div id="batchActionPanel" class="hidden" role="group" aria-label="批量操作">
+                <span class="batch-selection" role="status">已选 <span id="selectedCount">0</span> 项</span>
                 <?php if($perm_edit == 1): ?>
-                <button onclick="openBatchEditModal()" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">批量编辑</button>
-                <span class="text-slate-300">|</span>
-                <button onclick="executeBatchMove()" id="batchMoveBtn" class="text-slate-600 hover:text-[#8B0000] font-bold transition-colors">批量流转</button>
-                <span class="text-slate-300">|</span>
+                <button onclick="openBatchEditModal()" class="ws-action"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#ws-edit"/></svg>批量编辑</button>
+                <div class="batch-flow">
+                    <button onclick="executeBatchMove()" id="batchMoveBtn" class="ws-action ws-primary" hidden><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#ws-move"/></svg><span aria-live="polite"></span></button>
+                    <button onclick="executeBatchMove(true)" id="batchBackBtn" class="ws-action" hidden><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#ws-back"/></svg><span></span></button>
+                </div>
                 <?php endif; ?>
                 <?php if($perm_delete == 1): ?>
-                <button onclick="executeBatchDelete()" class="text-red-500 hover:text-red-700 font-bold transition-colors">删除</button>
+                <button onclick="executeBatchDelete()" class="ws-action ws-danger"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#ws-trash"/></svg>删除</button>
                 <?php endif; ?>
-                <?php if ($perm_edit): ?><div id="batchSaleGaps" aria-live="polite"></div><?php endif; ?>
+                <?php if ($perm_edit): ?><div id="batchSaleGaps"></div><?php endif; ?>
             </div>
             <?php endif; ?>
 
@@ -872,7 +866,7 @@ if ($is_initial_admin) {
                                     <tbody id="auditEventTable"></tbody>
                                 </table>
                             </div>
-                            <div class="flex justify-end gap-2 mt-4"><button id="auditPrev" onclick="changeAuditPage(-1)" class="px-3 py-2 border rounded-lg text-sm">上一页</button><button id="auditNext" onclick="changeAuditPage(1)" class="px-3 py-2 border rounded-lg text-sm">下一页</button></div>
+                            <div class="flex justify-end gap-2 mt-4"><button id="auditPrev" onclick="changeAuditPage(-1)" class="ws-action">上一页</button><button id="auditNext" onclick="changeAuditPage(1)" class="ws-action">下一页</button></div>
                         </div>
                     </div>
                     <?php if($is_initial_admin): ?>
@@ -1230,6 +1224,24 @@ if ($is_initial_admin) {
         return JSON.stringify(versions);
     }
 
+    function checkedVersions() {
+        const versions = {};
+        for (const cb of document.querySelectorAll('.row-checkbox:checked')) versions[cb.value] = rowVersionFor(cb.value);
+        return versions;
+    }
+
+    function versionsMatch(versions) {
+        return Object.entries(versions).every(([id, version]) => version > 0 && rowVersionFor(id) === version);
+    }
+
+    function reloadAfterEdit(selection, savedIds) {
+        // Each successful edit increments only its own rows once. Never adopt unrelated changes.
+        for (const id of savedIds) {
+            if (Object.hasOwn(selection, id)) selection[id]++;
+        }
+        return loadData(selection);
+    }
+
     window.onload = async () => {
         if (inventoryScreenLocked() || await window.inventoryDrafts?.restore()) return;
         if(currentTab !== 'NONE') switchTab(currentTab);
@@ -1245,8 +1257,8 @@ if ($is_initial_admin) {
 
     const statusFlow = {
         'US': { next: 'TRANSIT', nextLabel: '转为国外途中' },
-        'TRANSIT': { next: 'CN_WH', nextLabel: '到达国内仓' },
-        'CN_WH': { next: 'SOLD', nextLabel: '标记已售' },
+        'TRANSIT': { next: 'CN_WH', nextLabel: '到达国内仓', previous: 'US' },
+        'CN_WH': { next: 'SOLD', nextLabel: '标记已售', previous: 'TRANSIT' },
         'SOLD': { next: 'CN_WH', nextLabel: '退回国内仓' },
         'PARTS': { next: 'PARTS_SOLD', nextLabel: '配件已售' },
         'PARTS_SOLD': { next: 'PARTS', nextLabel: '退回配件仓' },
@@ -1517,12 +1529,13 @@ if ($is_initial_admin) {
             totals.textContent = (filtered ? '匹配运费合计 ¥ ' : '运费合计 ¥ ') + fmtMoney(summaryData.tf);
         } else if (!history) {
             const total = Number(summaryData.tc) + Number(summaryData.tf);
-            totals.innerHTML = `<span>${filtered ? '匹配' : '全仓'}采购 ¥ ${fmtMoney(summaryData.tc)}</span>
+            totals.innerHTML = `<span>${filtered ? '匹配' : '全仓'}成本 ¥ ${fmtMoney(summaryData.tc)}</span>
                 <span>运费 ¥ ${fmtMoney(summaryData.tf)}</span>
                 <span>含运费合计 <b>¥ ${fmtMoney(total)}</b></span>`;
         }
         if (history && currentDateFilter && (locked || !summaryData.total_count)) {
             const clear = document.createElement('button');
+            clear.className = 'ws-action';
             clear.textContent = currentDateFilter + ' ×';
             clear.setAttribute('aria-label', '取消时间筛选 ' + currentDateFilter);
             clear.onclick = () => setDateFilter(null);
@@ -1534,7 +1547,7 @@ if ($is_initial_admin) {
         periods.className = 'periods';
         periods.setAttribute('aria-label', '按年份或月份筛选');
         const sales = ['SOLD','PARTS_SOLD'].includes(currentTab);
-        function period(label, {count, profit, returned, expense}, filterable = true) {
+        function period(label, {count, profit, returned}, filterable = true) {
             const button = document.createElement(filterable ? 'button' : 'div');
             if (filterable) {
                 button.setAttribute('aria-pressed', String(currentDateFilter === label));
@@ -1553,7 +1566,7 @@ if ($is_initial_admin) {
             }
             if (returned) {
                 const detail = document.createElement('small');
-                detail.textContent = '退回 ' + returned + ' 件' + (expense ? ' · 额外费用 ¥ ' + fmtMoney(expense) : '');
+                detail.textContent = '退回 ' + returned + ' 件';
                 button.append(detail);
             }
             periods.append(button);
@@ -1561,7 +1574,7 @@ if ($is_initial_admin) {
         // Year cards cover the keyword across all dates, even when a single month is selected.
         const years = Object.values(summaryData.years);
         const sum = key => years.reduce((n, year) => n + (year[key] || 0), 0);
-        period(null, {count:sum('count'), profit:showFinance ? sum('profit') : 0, returned:sum('returned'), expense:sum('expense')});
+        period(null, {count:sum('count'), profit:showFinance ? sum('profit') : 0, returned:sum('returned')});
         for (const values of [summaryData.years, summaryData.months]) {
             for (const key of Object.keys(values || {}).sort().reverse()) {
                 if (!key.startsWith('历史未知')) period(key, values[key]);
@@ -1582,7 +1595,7 @@ if ($is_initial_admin) {
         if (chosen) periods.scrollLeft = chosen.offsetLeft - periods.clientWidth / 2 + chosen.clientWidth / 2;
     }
 
-    async function loadData(restoreIds = []) {
+    async function loadData(selection = {}) {
         if(currentTab === 'NONE') return;
         const generation = ++inventoryLoadGeneration;
         inventoryManualLoading = true;
@@ -1632,7 +1645,9 @@ if ($is_initial_admin) {
                 totalFilteredItems = parseInt(j.total);
                 summaryData = j.summary;
                 renderSummaryPanels();
-                renderTable(restoreIds);
+                const keepSelection = versionsMatch(selection);
+                renderTable(keepSelection ? Object.keys(selection) : []);
+                if (!keepSelection) alert('已保存。记录有变，请重新勾选。');
                 if (generation === inventoryLoadGeneration && viewKey === inventoryViewKey()) lastKnownUpdate = loadedRevision;
             } else {
                 tb.innerHTML = `<tr><td colspan="14" class="text-center py-16 text-red-500">${escapeHTML(j.message || '请求失败')}</td></tr>`;
@@ -1687,7 +1702,7 @@ if ($is_initial_admin) {
                 : `<th class="px-5 py-2.5 text-right whitespace-nowrap font-bold text-slate-500">沉没总成本(¥)</th>`;
         }
         if(PERM_EDIT === 1 || PERM_DELETE === 1) {
-            ht += `<th class="px-3 py-2.5 text-center whitespace-nowrap font-bold">操作</th>`;
+            ht += `<th class="ws-operation px-3 py-2.5 text-center whitespace-nowrap font-bold">操作</th>`;
         }
         ht += `</tr>`;
         hd.innerHTML = ht;
@@ -1747,7 +1762,7 @@ if ($is_initial_admin) {
                 if (r.status === 'PARTS') {
                     fb = `<button onclick="openDispatchModalById(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>拆分出库</button>`;
                 } else if (r.status === 'CN_WH' && missingSaleFields(r).length) {
-                    fb = `<button onclick="completeSale(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-move"/></svg>补充售出资料</button>`;
+                    fb = `<button onclick="completeSale(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-audit"/></svg>补充售出资料</button>`;
                 } else if (['SOLD','PARTS_SOLD'].includes(r.status)) {
                     fb = `<button onclick="returnInventory(${r.id})"><svg aria-hidden="true" class="ws-icon" viewBox="0 0 24 24"><use href="#ws-back"/></svg>${fi.nextLabel}</button>`;
                 } else {
@@ -1837,9 +1852,9 @@ if ($is_initial_admin) {
             let ec = Math.min(currentPage * ITEMS_PER_PAGE, ti);
             document.getElementById('pageInfo').innerHTML = `显示 ${sc} 到 ${ec}，共 <span class="font-bold text-[#8B0000]">${ti}</span> 条`;
             document.getElementById('pageControls').innerHTML = `
-                <button onclick="changePage(${currentPage - 1})" class="px-3 py-1.5 bg-white border border-slate-200 rounded text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-all shadow-sm" ${currentPage === 1 ? 'disabled' : ''}>上一页</button>
+                <button onclick="changePage(${currentPage - 1})" class="ws-action" ${currentPage === 1 ? 'disabled' : ''}>上一页</button>
                 <span class="text-xs text-slate-500 font-bold px-3 flex items-center">${currentPage} / ${tp}</span>
-                <button onclick="changePage(${currentPage + 1})" class="px-3 py-1.5 bg-white border border-slate-200 rounded text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-all shadow-sm" ${currentPage === tp ? 'disabled' : ''}>下一页</button>`;
+                <button onclick="changePage(${currentPage + 1})" class="ws-action" ${currentPage === tp ? 'disabled' : ''}>下一页</button>`;
         }
 
         if(PERM_EDIT === 1 || PERM_DELETE === 1) checkSelection();
@@ -1871,21 +1886,36 @@ if ($is_initial_admin) {
         if (c > 0) {
             p.classList.remove('hidden');
             document.getElementById('selectedCount').innerText = c;
+            const flow = statusFlow[currentTab];
+            const back = document.getElementById('batchBackBtn');
+            if (back) {
+                const previousTab = flow?.previous && document.getElementById('tab_' + flow.previous);
+                back.hidden = !previousTab;
+                if (previousTab) back.querySelector('span').textContent = '批量退回' + previousTab.textContent;
+            }
             const m = document.getElementById('batchMoveBtn');
             if (m) {
-                if (statusFlow[currentTab] && currentTab !== 'PARTS' && document.getElementById('tab_' + statusFlow[currentTab].next)) {
+                m.hidden = !flow || currentTab === 'PARTS' || !document.getElementById('tab_' + flow.next);
+                if (!m.hidden) {
                     const gaps = saleGaps(ids);
-                    m.textContent = gaps.length ? `补充售出资料（${gaps.length}）` : `批量${statusFlow[currentTab].nextLabel}`;
+                    const returning = ['SOLD', 'PARTS_SOLD', 'REPAIR_DONE'].includes(currentTab);
+                    m.querySelector('use').setAttribute('href', gaps.length ? '#ws-audit' : returning ? '#ws-back' : '#ws-move');
+                    m.querySelector('span').textContent = gaps.length ? `补充售出资料（${gaps.length}）` : `批量${flow.nextLabel}`;
                     for (const gap of gaps) {
                         const button = document.createElement('button');
                         button.type = 'button';
-                        button.textContent = `${gap.row.service_no} · 缺${gap.fields.join('、')}`;
+                        button.className = 'ws-action';
+                        const code = document.createElement('span');
+                        code.textContent = gap.row.service_no;
+                        button.title = gap.row.service_no;
+                        const detail = document.createElement('span');
+                        detail.textContent = '· 缺' + gap.fields.join('、');
+                        const action = document.createElement('span');
+                        action.textContent = '去补填';
+                        button.append(code, detail, action);
                         button.addEventListener('click', () => editSaleGap(gap));
                         gapsPanel.append(button);
                     }
-                    m.classList.remove('hidden');
-                } else {
-                    m.classList.add('hidden');
                 }
             }
         } else {
@@ -1928,14 +1958,13 @@ if ($is_initial_admin) {
 
     async function submitBatchEdit(e) {
         e.preventDefault();
-        const b = document.querySelectorAll('.row-checkbox');
-        let ids = [];
-        b.forEach(x => { if(x.checked) ids.push(x.value); });
+        const selection = checkedVersions();
+        const ids = Object.keys(selection);
 
         const fd = new FormData(document.getElementById('batchEditForm'));
         fd.append('action', 'batch_edit');
         fd.append('ids', ids.join(','));
-        fd.append('versions', versionMapFor(ids));
+        fd.append('versions', JSON.stringify(selection));
         fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
         let hu = false;
@@ -1952,7 +1981,7 @@ if ($is_initial_admin) {
             const j = await r.json();
             if(j.status === 'success') {
                 closeBatchEditModal();
-                loadData(ids);
+                reloadAfterEdit(selection, ids);
             } else {
                 alert(j.message);
             }
@@ -1987,7 +2016,7 @@ if ($is_initial_admin) {
         if (row) editSaleGap({row, fields:missingSaleFields(row)});
     }
 
-    async function executeBatchMove() {
+    async function executeBatchMove(backward = false) {
         const flow = statusFlow[currentTab];
         if (!flow || currentTab === 'PARTS') return;
         const b = document.querySelectorAll('.row-checkbox');
@@ -1995,21 +2024,24 @@ if ($is_initial_admin) {
         b.forEach(x => { if(x.checked) ids.push(x.value); });
         if(ids.length === 0) return;
 
-        const gaps = saleGaps(ids);
-        if (gaps.length) return editSaleGap(gaps[0]);
-
-        const ns = flow.next;
+        const ns = backward ? flow.previous : flow.next;
+        if (ns === 'SOLD') {
+            const gaps = saleGaps(ids);
+            if (gaps.length) return editSaleGap(gaps[0]);
+        }
+        if (!ns || !document.getElementById('tab_' + ns)) return;
         const from = document.getElementById('tab_' + currentTab).textContent;
         const to = document.getElementById('tab_' + ns).textContent;
+        const versions = versionMapFor(ids);
         const batch = ['SOLD','PARTS_SOLD'].includes(currentTab)
             ? currentData.filter(row => ids.includes(String(row.id))) : null;
-        const decision = await sysConfirm(`${from} → ${to}\n确认流转选中的 ${ids.length} 条记录吗？`, null, null, {batch});
+        const decision = await sysConfirm(`${from} → ${to}\n确认${backward ? '退回' : '流转'}选中的 ${ids.length} 条记录吗？`, null, null, {batch});
         if (!decision) return;
 
         const fd = new FormData();
         fd.append('action', 'batch_update_status');
         fd.append('ids', ids.join(','));
-        fd.append('versions', versionMapFor(ids));
+        fd.append('versions', versions);
         fd.append('status', ns);
         if (batch) fd.append('return_expenses', JSON.stringify(decision.expenses));
 
@@ -2288,6 +2320,7 @@ if ($is_initial_admin) {
         try {
             const fd = new FormData(document.getElementById('itemForm'));
             const existingItem = currentData.find(item => Number(item.id) === Number(fd.get('id')));
+            const selection = existingItem ? checkedVersions() : {};
             const preserveCost = existingItem && !Number.isFinite(Number(existingItem.cost_rmb));
             fd.set('preserve_cost', preserveCost ? '1' : '0');
             const qty = ['PARTS', 'PARTS_SOLD'].includes(fd.get('status')) ? Number(fd.get('quantity') || 1) : 1;
@@ -2340,8 +2373,7 @@ if ($is_initial_admin) {
 
             if (j.status === 'success') {
                 closeModal();
-                const ids = existingItem ? Array.from(document.querySelectorAll('.row-checkbox:checked'), cb => cb.value) : [];
-                loadData(ids);
+                reloadAfterEdit(selection, [fd.get('id')]);
             } else {
                 alert(j.message);
             }
@@ -2504,7 +2536,6 @@ if ($is_initial_admin) {
             const left = value(before, key), right = value(after, key);
             add(label, left === right ? left : left + ' → ' + right);
         }
-        if (event.return_expense != null) add('退货费用', '¥' + fmtMoney(event.return_expense));
         dialog.onclose = () => list.replaceChildren();
         dialog.showModal();
     }
@@ -2537,14 +2568,14 @@ if ($is_initial_admin) {
             actionCell.className = 'p-3 text-center space-x-2';
             if (event.entity_type === 'inventory') {
                 const detail = document.createElement('button');
-                detail.className = 'text-slate-700 font-semibold hover:underline';
+                detail.className = 'ws-action';
                 detail.textContent = '查看';
                 detail.addEventListener('click', () => showAuditDetail(event, labels[event.action_type] || event.action_type));
                 actionCell.appendChild(detail);
             }
             if (event.can_restore) {
                 const button = document.createElement('button');
-                button.className = 'text-[#8B0000] font-bold hover:underline';
+                button.className = 'ws-action';
                 button.textContent = '恢复';
                 button.addEventListener('click', () => restoreAuditEvent(Number(event.id)));
                 actionCell.appendChild(button);
@@ -2611,7 +2642,7 @@ if ($is_initial_admin) {
             actionCell.className = 'p-3 text-center';
             if (invite.status === 'available') {
                 const button = document.createElement('button');
-                button.className = 'text-red-600 font-bold hover:underline';
+                button.className = 'ws-action ws-danger';
                 button.textContent = '撤销';
                 button.addEventListener('click', () => revokeRegistrationInvite(Number(invite.id)));
                 actionCell.appendChild(button);
@@ -2919,12 +2950,12 @@ if ($is_initial_admin) {
             j.data.forEach(u => {
                 let histLabel = u.perm_history_view == 999 ? '全部' : (u.perm_history_view == 6 ? '半年' : '3个月');
                 h += `<tr class="hover:bg-slate-50 transition-all">
-                        <td class="p-3 border-b font-bold text-slate-700">${escapeHTML(u.username)}</td>
-                        <td class="p-3 border-b text-center">${u.perm_finance == 1 ? '已授权' : '未授权'}</td>
-                        <td class="p-3 border-b text-center text-sm text-slate-500">${histLabel}</td>
-                        <td class="p-3 border-b text-center">
-                            <button onclick="editSubAcc(${u.id})" class="text-[#8B0000] hover:underline px-2 text-sm font-bold transition-all">设置</button>
-                            <button onclick="delSubAcc(${u.id})" class="text-red-500 hover:text-red-700 hover:underline px-2 text-sm font-bold transition-all">删除</button>
+                        <td class="p-3 font-bold text-slate-700">${escapeHTML(u.username)}</td>
+                        <td class="p-3 text-center">${u.perm_finance == 1 ? '已授权' : '未授权'}</td>
+                        <td class="p-3 text-center text-sm text-slate-500">${histLabel}</td>
+                        <td class="p-3 text-center">
+                            <button onclick="editSubAcc(${u.id})" class="ws-action">设置</button>
+                            <button onclick="delSubAcc(${u.id})" class="ws-action ws-danger">删除</button>
                         </td>
                       </tr>`;
             });
@@ -3320,14 +3351,12 @@ if ($is_initial_admin) {
                         <div id="singleReturn">
                         <label id="returnQtyLabel">退回数量<input type="number" id="returnQty" min="1" step="1" required></label>
                         <output id="returnPreview" aria-live="polite"></output>
-                        <label>额外退货费用（¥）<input type="number" id="returnExpense" min="0" max="9999999999.99" step="0.01" placeholder="0.00"></label>
+                        <label>退货运费（¥）<input type="number" id="returnExpense" min="0" max="9999999999.99" step="0.01" placeholder="0.00"></label>
                         </div>
                         <div id="batchReturn" hidden>
-                            <b>每条整笔退回 · 额外费用（¥）</b>
+                            <b>每条整笔退回 · 退货运费（¥）</b>
                             <div id="batchReturnRows"></div>
-                            <output id="batchReturnTotal"></output>
                         </div>
-                        <p class="text-xs text-slate-500">退货当月冲减利润。只填额外支出，如退货运费，原运费无需重复填写。</p>
                     </form>
                 </div>
                 <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-3">
@@ -3339,6 +3368,7 @@ if ($is_initial_admin) {
     `);
 
     // 核心 Toast 函数
+    let toastTimer;
     window.sysToast = function(msg, type = 'error') {
         const t = document.getElementById('sysToast');
         if (!t) {
@@ -3356,7 +3386,11 @@ if ($is_initial_admin) {
         const message = document.createElement('span');
         message.textContent = String(msg);
         t.appendChild(message);
-        setTimeout(() => { t.classList.add('opacity-0', '-translate-y-full', 'pointer-events-none'); t.classList.remove('translate-y-0', 'opacity-100'); }, 3000);
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            t.classList.add('opacity-0', '-translate-y-full', 'pointer-events-none');
+            t.classList.remove('translate-y-0', 'opacity-100');
+        }, 3000);
     };
 
     // 劫持系统的 alert，让全站所有原生警告秒变 Toast！
@@ -3396,15 +3430,10 @@ if ($is_initial_admin) {
             const input = document.getElementById('returnExpense').cloneNode();
             input.id = 'returnFee_' + row.id;
             input.value = '';
-            input.setAttribute('aria-label', row.service_no + ' 退货费用');
+            input.setAttribute('aria-label', row.service_no + ' 退货运费');
             label.append(text, input);
             list.append(label);
         }
-        list.oninput = () => {
-            const cents = rows.reduce((n,row) => n + Math.round(Number(document.getElementById('returnFee_' + row.id).value) * 100), 0);
-            document.getElementById('batchReturnTotal').textContent = '额外费用合计 ¥ ' + fmtMoney(cents / 100);
-        };
-        list.oninput();
     }
 
     window.sysConfirm = function(msg, sale = null, fixedQty = null, {batch, sources, delta} = {}) {
@@ -3490,17 +3519,17 @@ if ($is_initial_admin) {
 </script>
 <dialog id="auditDetail" aria-labelledby="auditDetailTitle">
     <h3 id="auditDetailTitle"></h3><p></p><dl></dl>
-    <form method="dialog" class="text-right mt-4"><button class="px-4 py-2 rounded-lg bg-slate-100 font-semibold">关闭</button></form>
+    <form method="dialog" class="text-right mt-4"><button class="ws-action">关闭</button></form>
 </dialog>
 <dialog id="draftConflict" aria-labelledby="draftConflictTitle">
     <h3 id="draftConflictTitle">原记录有变化，草稿已保留</h3>
     <p>有记录已更新或不在当前页。为避免覆盖新数据，请复制需要的内容，再核对最新记录。</p>
     <pre></pre>
     <form method="dialog">
-        <button type="button" id="draftDiscard">丢弃草稿</button>
-        <button class="ui-primary">保留并关闭</button>
+        <button type="button" id="draftDiscard" class="ws-action ws-danger">丢弃草稿</button>
+        <button class="ws-action ws-primary">保留并关闭</button>
     </form>
 </dialog>
-<script src="assets/inventory-drafts.js?v=20261215.4"></script>
+<script src="assets/inventory-drafts.js?v=20261215.10"></script>
 </body>
 </html>

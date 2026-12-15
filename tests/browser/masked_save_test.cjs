@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const XLSX = require('../../php/assets/xlsx.full.min.js');
 const source = fs.readFileSync(path.join(__dirname, '../../php/index.php'), 'utf8');
-const save = source.slice(source.indexOf('function updateModalTotals('), source.indexOf('// --- 拆分出库模态框控制 ---'));
+const save = source.slice(source.indexOf('function rowVersionFor('), source.indexOf('window.onload = async'))
+    + source.slice(source.indexOf('function updateModalTotals('), source.indexOf('// --- 拆分出库模态框控制 ---'));
 
 const exportCode = source.slice(source.indexOf('function inventoryScaledAmount('), source.indexOf('function inventoryTotalFromUnit('))
     + source.slice(source.indexOf('function exportToExcel('), source.indexOf('function updateDateTime('));
@@ -17,7 +18,7 @@ for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
             constructor() {
                 super();
                 // Cost can be absent while the editable receipt is blank.
-                for (const [key, value] of Object.entries({id: '3', status: 'CN_WH', quantity: '1', unit_collected: ''})) this.set(key, value);
+                for (const [key, value] of Object.entries({id: '3', row_version: '4', status: 'CN_WH', quantity: '1', unit_collected: ''})) this.set(key, value);
             }
         }
         const page = vm.createContext({
@@ -28,24 +29,51 @@ for (const [cost, expected] of [['***', '1'], ['400.00', '0']]) {
                 querySelectorAll: selector => selector === '.row-checkbox:checked' ? [{value:'3'}, {value:'5'}] : [],
             },
             alert(message) {throw new Error(message);},
-            loadData(ids) {restored=ids;},
+            loadData(versions) {restored=versions;},
             submitInventoryMutation: async (_, init) => { payload = init.body; return {json: async () => ({status: 'success'})}; },
         });
         vm.runInContext(`
             const INVENTORY_API_URL = 'api_inventory.php';
             let isFinanceUnlocked = false;
-            let currentData = [{id: 3, status: 'SOLD', cost_rmb: ${JSON.stringify(cost)}, freight: '25.00', collected_amount: '150.00'}];
+            let currentData = [{id: 3, row_version: 4, status: 'SOLD', cost_rmb: ${JSON.stringify(cost)}, freight: '25.00', collected_amount: '150.00'},
+                {id: 5, row_version: 6, status: 'SOLD'}];
             ${save}
         `, page);
         await vm.runInContext('saveItem({preventDefault(){}, target:{querySelector(){return null;}}})', page);
         assert.equal(payload.get('preserve_cost'), expected);
-        assert.deepEqual(Array.from(restored), ['3','5']);
+        assert.deepEqual({...restored}, {3: 5, 5: 6});
     });
 }
+
+test('batch edit sends the checked versions and expects exactly one change per saved record', async () => {
+    const rows = [{id: 3, row_version: 4}, {id: 5, row_version: 6}];
+    let request, restored;
+    const page = vm.createContext({
+        FormData: class extends FormData { constructor() { super(); } },
+        INVENTORY_API_URL: 'api_inventory.php', currentData: rows, isFinanceUnlocked: false,
+        document: {
+            querySelectorAll: () => rows.map(row => ({value: String(row.id), checked: true})),
+            getElementById: id => ({checked: id === 'chk_batch_remarks'}),
+        },
+        sysConfirm: async () => true, closeBatchEditModal() {},
+        apiFetch: async (_, {body}) => {
+            request = body;
+            rows[1].row_version = 9;
+            return {json: async () => ({status: 'success'})};
+        },
+        loadData(versions) { restored = versions; },
+    });
+    const batch = source.slice(source.indexOf('async function submitBatchEdit('), source.indexOf('function missingSaleFields('));
+    vm.runInContext(save + batch, page);
+    await page.submitBatchEdit({preventDefault() {}});
+    assert.deepEqual(JSON.parse(request.get('versions')), {3: 4, 5: 6});
+    assert.deepEqual({...restored}, {3: 5, 5: 7});
+});
 
 test('editing an odd-cent parts record keeps untouched totals and saves explicit price changes', async () => {
     const elements = new Map();
     const document = {
+        querySelectorAll: () => [],
         getElementById(id) {
             if (!elements.has(id)) elements.set(id, {value: '', options: [{value: 'PARTS'}], classList: {toggle() {}, remove() {}}});
             return elements.get(id);
@@ -280,7 +308,7 @@ test('sold part editor confirms inventory changes and maps zero to a full return
     }
     const page = vm.createContext({
         fmtMoney:n=>Number(n).toFixed(2), FormData:EditForm, currentData:[{id:7,part_origin_id:7,service_no:'RAM',status:'PARTS_SOLD',quantity:2,cost_rmb:'***',freight:'6.67',collected_amount:'159.80'}],
-        document:{getElementById:()=>({})}, isFinanceUnlocked:false, INVENTORY_API_URL:'api_inventory.php',
+        document:{getElementById:()=>({}),querySelectorAll:()=>[]}, isFinanceUnlocked:false, INVENTORY_API_URL:'api_inventory.php',
         sysConfirm:async (message, row, count)=>{ confirmations.push([message,count]); return response; },
         submitInventoryMutation:async (_,opts)=>{writes.push(opts.body);return {json:async()=>({status:'error',message:'test'})};},
         alert(message){assert.equal(message,'test');}

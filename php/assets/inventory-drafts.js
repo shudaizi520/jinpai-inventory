@@ -62,7 +62,7 @@ window.inventoryDrafts = (() => {
         current.dirty = false;
         pending = pending.then(() => request('put', current.slot, snapshot)).then(() => {
             if (revision === current.revision) deferred.delete(current.slot);
-            if (editor === current && revision === current.revision) notice(current.form, '草稿已暂存 24 小时，取消编辑将清除草稿。');
+            if (editor === current && revision === current.revision) current.form.querySelector('.draft-status')?.remove();
         }).catch(() => {
             if (editor !== current || revision !== current.revision) return;
             current.dirty = true;
@@ -116,17 +116,15 @@ window.inventoryDrafts = (() => {
             const mode = formId === 'dispatchForm' ? 'dispatch' : formId === 'batchEditForm' ? 'batch'
                 : formId === 'returnFields' ? (form.dataset.saleId ? 'return' : 'batchReturn')
                 : byId('form_id').value ? 'edit' : 'new';
-            const versions = {};
+            const versions = mode === 'batch' || mode === 'batchReturn' ? checkedVersions() : {};
             if (mode === 'edit') versions[byId('form_id').value] = Number(byId('form_row_version').value);
             if (mode === 'dispatch') versions[byId('dispatch_id').value] = Number(byId('dispatch_row_version').value);
             if (mode === 'return') versions[form.dataset.saleId] = rowVersionFor(form.dataset.saleId);
-            if (mode === 'batch' || mode === 'batchReturn') {
-                for (const cb of document.querySelectorAll('.row-checkbox:checked')) versions[cb.value] = rowVersionFor(cb.value);
-            }
             const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
             sessionStorage.setItem(storageKey, [slot, ...slots()].join(','));
             editor = {form, slot, data:{mode, tab:currentTab, query:currentSearchTerm, date:currentDateFilter || '',
                 page:currentPage, versions, fields:{}}};
+            if (mode === 'edit') editor.data.selection = checkedVersions();
             resume.hidden = true;
         }
         if (editor.form !== form) return;
@@ -142,7 +140,6 @@ window.inventoryDrafts = (() => {
         }
         editor.revision = (editor.revision || 0) + 1;
         editor.dirty = true;
-        notice(form, '正在暂存草稿…');
         clearTimeout(timer);
         timer = setTimeout(flush, 350);
     }
@@ -152,7 +149,7 @@ window.inventoryDrafts = (() => {
         const labels = {service_no:'编号',status:'状态',batch_no:'批次',config_desc:'配置',config:'配置',
             quantity:'数量',qty:'出库数量',remarks:'备注',receiver:'收货人',unit_freight:'运费',freight:'运费',
             unit_collected:'收款',collected_amount:'收款',unit_cost:'成本',cost:'成本',
-            returnQty:'退回数量',returnExpense:'退货费用',return_expense:'退货费用'};
+            returnQty:'退回数量',returnExpense:'退货运费',return_expense:'退货运费'};
         box.querySelector('pre').textContent = Object.entries(data.fields).map(([field, value]) =>
             (labels[field.replace(/^(form|dispatch|batch)_/, '')] || field) + '　' + (value || '（留空）')).join('\n');
         box.showModal();
@@ -191,20 +188,24 @@ window.inventoryDrafts = (() => {
             if (!inventoryListReady || currentTab !== tab) throw new Error('列表未加载');
             resume.hidden = false;
             // Never adopt a newer version or a partial selection when reopening a saved editor.
-            if (ids.some(id => rowVersionFor(id) !== versions[id])) {
+            if (!versionsMatch(versions)) {
                 conflict(data);
                 return true;
+            }
+            // A change to a different selected row shouldn't prevent reopening this edit.
+            const batch = mode === 'batch' || mode === 'batchReturn';
+            const selection = batch ? versions : data.selection;
+            const staleSelection = !batch && selection && !versionsMatch(selection);
+            if (selection && !staleSelection) {
+                for (const cb of document.querySelectorAll('.row-checkbox')) cb.checked = Object.hasOwn(selection, cb.value);
+                checkSelection();
             }
             if (mode === 'new') openModal();
             if (mode === 'edit') editItemById(ids[0]);
             if (mode === 'dispatch') openDispatchModalById(ids[0]);
             if (mode === 'return') returnInventory(Number(ids[0]));
-            if (mode === 'batch' || mode === 'batchReturn') {
-                for (const cb of document.querySelectorAll('.row-checkbox')) cb.checked = ids.includes(cb.value);
-                checkSelection();
-                if (mode === 'batch') openBatchEditModal();
-                else executeBatchMove();
-            }
+            if (mode === 'batch') openBatchEditModal();
+            if (mode === 'batchReturn') executeBatchMove();
             const form = byId(mode === 'batch' ? 'batchEditForm' : mode === 'dispatch' ? 'dispatchForm'
                 : ['return','batchReturn'].includes(mode) ? 'returnFields' : 'itemForm');
             for (const [id, value] of Object.entries(fields)) {
@@ -220,10 +221,13 @@ window.inventoryDrafts = (() => {
             }
             if (form.getAttribute('id') === 'itemForm') toggleModalFields();
             if (mode === 'return') byId('returnQty').oninput();
-            if (mode === 'batchReturn') byId('batchReturnRows').oninput();
             editor = {slot, data, form, dirty:false};
             resume.hidden = true;
-            notice(form, fields.form_return_expense ? '已恢复编辑，点保存可核对退货费用。' : '已恢复上次编辑，请核对后提交。取消会清除草稿。');
+            if (staleSelection) {
+                notice(form, '已恢复编辑。原勾选记录有变化，请保存后重新勾选。', true);
+            } else {
+                notice(form, fields.form_return_expense ? '已恢复编辑，点保存可核对退货运费。' : '已恢复上次编辑，请核对后提交。取消会清除草稿。');
+            }
             return true;
         } catch {
             if (inventoryScreenLocked()) return true;

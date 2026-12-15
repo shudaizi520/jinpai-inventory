@@ -123,6 +123,56 @@ test('single and batch sales only submit a status change', async () => {
     });
 });
 
+test('transit can move selected rows back to US without a sale return or a cost edit', async () => {
+    const tabs = {tab_TRANSIT:{textContent:'国外途中'},tab_US:{textContent:'美国仓'},tab_CN_WH:{textContent:'国内仓'}};
+    const requests = [];
+    const page = vm.createContext({
+        FormData, currentTab:'TRANSIT',
+        document:{getElementById:id=>tabs[id], querySelectorAll:()=>['7','8','9'].map(value=>({value,checked:value!=='8'}))},
+        versionMapFor:()=> '{"7":2,"9":4}', submitStatusChange:body=>requests.push(body),
+        sysConfirm:message=>{assert.match(message,/国外途中 → 美国仓\n确认退回选中的 2 条/);return false;},
+    });
+    vm.runInContext(source.slice(source.indexOf('const statusFlow ='),source.indexOf('let actionButton =')) +
+        source.slice(source.indexOf('function missingSaleFields('),source.indexOf('async function executeBatchDelete(')), page);
+    await page.executeBatchMove(true);
+    assert.equal(requests.length,0);
+    page.sysConfirm = ()=>true;
+    await page.executeBatchMove(true);
+    assert.deepEqual(Object.fromEntries(requests[0]), {
+        action:'batch_update_status', ids:'7,9', versions:'{"7":2,"9":4}', status:'US',
+    });
+    delete tabs.tab_US;
+    await page.executeBatchMove(true);
+    assert.equal(requests.length,1);
+    await page.executeBatchMove();
+    assert.equal(requests[1].get('status'),'CN_WH');
+});
+
+test('domestic stock can go back to transit with only those two tabs and no sale details', async () => {
+    const tabs = {tab_CN_WH:{textContent:'国内仓'},tab_TRANSIT:{textContent:'国外途中'}};
+    const requests = [];
+    const page = vm.createContext({
+        FormData, currentTab:'CN_WH', currentData:[{id:5,receiver:'',collected_amount:0},{id:6}],
+        document:{getElementById:id=>tabs[id], querySelectorAll:()=>['5','6'].map(value=>({value,checked:true}))},
+        editItem:()=>assert.fail('Returning stock must not open the sales editor'),
+        versionMapFor:()=>'{"5":3,"6":2}', submitStatusChange:body=>requests.push(body),
+        sysConfirm:(message,sale,qty,{batch})=>{
+            assert.match(message,/国内仓 → 国外途中\n确认退回选中的 2 条/);
+            assert.equal(batch,null);
+            return true;
+        },
+    });
+    vm.runInContext(source.slice(source.indexOf('const statusFlow ='),source.indexOf('let actionButton =')) +
+        source.slice(source.indexOf('function missingSaleFields('),source.indexOf('async function executeBatchDelete(')), page);
+    await page.executeBatchMove(true);
+    assert.deepEqual(Object.fromEntries(requests[0]), {
+        action:'batch_update_status', ids:'5,6', versions:'{"5":3,"6":2}', status:'TRANSIT',
+    });
+    delete tabs.tab_TRANSIT;
+    await page.executeBatchMove(true);
+    assert.equal(requests.length,1);
+});
+
 test('batch sale identifies each missing field and opens the first incomplete selected row without moving stock', async () => {
     const rows = [
         {id:1,service_no:'IGNORE', receiver:'', collected_amount:0},
@@ -146,4 +196,44 @@ test('batch sale identifies each missing field and opens the first incomplete se
     rows[2].collected_amount = '120.50';
     await page.executeBatchMove();
     assert.deepEqual(opened.at(-1),[4,'form_receiver']);
+});
+
+test('batch buttons follow the selection, incomplete sales and the warehouses available to staff', () => {
+    const boxes = [{value:'1',checked:true}, {value:'2',checked:true}];
+    const gaps = [], edits = [], label = {}, icon = {}, back = {};
+    const nodes = {
+        tab_TRANSIT:{textContent:'国外途中'}, tab_SOLD:{}, selectedCount:{},
+        batchActionPanel:{classList:{add(){},remove(){}}},
+        batchMoveBtn:{querySelector:selector=>selector === 'use' ? icon : label},
+        batchBackBtn:{querySelector:()=>back},
+        batchSaleGaps:{replaceChildren(){gaps.length=0;},append:button=>gaps.push(button)},
+    };
+    icon.setAttribute = (name,value) => { icon[name] = value; };
+    const page = vm.createContext({
+        PERM_EDIT:1, PERM_DELETE:0, currentTab:'CN_WH',
+        currentData:[{id:1,service_no:'A',receiver:'张',collected_amount:50},{id:2,service_no:'B'}],
+        editItem:(row,field)=>edits.push([row.id,field]),
+        document:{getElementById:id=>nodes[id],querySelectorAll:()=>boxes,
+            createElement:()=>({append(){},addEventListener(type,fn){this[type]=fn;}})},
+    });
+    vm.runInContext(source.slice(source.indexOf('const statusFlow ='),source.indexOf('let actionButton =')) +
+        source.slice(source.indexOf('function checkSelection('),source.indexOf('function openBatchEditModal(')) +
+        source.slice(source.indexOf('function missingSaleFields('),source.indexOf('async function executeBatchMove(')), page);
+    page.checkSelection();
+    assert.equal(label.textContent,'补充售出资料（1）');
+    assert.equal(back.textContent,'批量退回国外途中');
+    assert.equal(gaps.length,1);
+    gaps[0].click();
+    assert.deepEqual(edits,[[2,'form_receiver']]);
+    boxes[1].checked = false;
+    page.checkSelection();
+    assert.equal(label.textContent,'批量标记已售');
+    assert.equal(icon.href,'#ws-move');
+    assert.equal(gaps.length,0);
+    boxes[1].checked = true;
+    delete nodes.tab_SOLD;
+    page.checkSelection();
+    assert.equal(nodes.batchMoveBtn.hidden,true);
+    assert.equal(nodes.batchBackBtn.hidden,false);
+    assert.equal(gaps.length,0);
 });

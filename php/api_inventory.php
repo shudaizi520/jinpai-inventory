@@ -287,7 +287,7 @@ try {
         $expenses = $_POST['return_expenses'] ?? [];
         if (!is_array($expenses)) $expenses = is_string($expenses) ? json_decode($expenses, true) : null;
         if (!is_array($expenses) || array_diff(array_keys($expenses), $ids)) {
-            throw new HttpException('退货费用与所选记录不匹配。',400);
+            throw new HttpException('退货运费与所选记录不匹配。',400);
         }
         $batchItems = load_tenant_items($pdo, $ids, $owner_id, true);
         foreach ($batchItems as $batchItem) {
@@ -296,7 +296,12 @@ try {
             $key = (int)$batchItem['id'];
             if (array_key_exists($key, $expenses)) {
                 if (!in_array($batchItem['status'], ['SOLD','PARTS_SOLD'], true)) throw new HttpException('仅退回操作可填费用。',400);
-                $expenses[$key] = return_expense($expenses[$key]);
+                $fee = return_expense($expenses[$key]);
+                if ($fee > 0) {
+                    $cost = bounded_money($batchItem['cost_rmb'] + $fee, '回仓成本');
+                    $updateCost ??= $pdo->prepare('UPDATE inventory_items SET cost_rmb=? WHERE id=? AND user_id=?');
+                    $updateCost->execute([$cost, $key, $owner_id]);
+                }
             }
             require_inventory_workflow_transition($batchItem['status'], $new_status, allowPartsReturn: true);
             if ($batchItem['status'] === $new_status) throw new HttpException('记录已在目标仓库。', 409);
@@ -314,7 +319,7 @@ try {
             $beforeById = [];
             foreach ($batchItems as $beforeItem) $beforeById[(int) $beforeItem['id']] = $beforeItem;
             foreach ($updatedItems as $afterItem) {
-                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $beforeById[(int)$afterItem['id']], $afterItem, $expenses[(int)$afterItem['id']] ?? 0);
+                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $beforeById[(int)$afterItem['id']], $afterItem);
             }
         }
         });
@@ -557,7 +562,8 @@ try {
                 if ($item['status'] === 'PARTS_SOLD' && $qty !== (int)$item['quantity']) {
                     require_status_access('PARTS', $currUser, $ownerData);
                     $choice = isset($_POST['source_id']) ? ['id'=>$_POST['source_id'],'version'=>$_POST['source_version'] ?? null] : null;
-                    $financial = resize_sold_part($pdo, $owner_id, $currUser, $item, $qty, $choice);
+                    $expense = $qty < (int)$item['quantity'] ? return_expense($_POST['return_expense'] ?? 0) : 0;
+                    $financial = resize_sold_part($pdo, $owner_id, $currUser, $item, $qty, $choice, $expense);
                     $origin = $financial['part_origin_id'];
                 }
                 [$basisQty,$basisAmount] = sale_basis_for_write($item, $financial);
@@ -573,9 +579,7 @@ try {
                 }
                 $stmt->execute([$service_no, $input['batch_no'], $qty, $new_status, $origin, $basisQty, $basisAmount, $input['config_desc'], $cost_rmb, $freight, $input['receiver'], $input['remarks'], $collected, $id, $owner_id]);
                 $afterItem = require_tenant_item($pdo, (int) $id, $owner_id, true);
-                $expense = $item['status'] === 'PARTS_SOLD' && $qty < (int)$item['quantity']
-                    ? return_expense($_POST['return_expense'] ?? 0) : 0;
-                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.update', $item, $afterItem, $expense);
+                record_inventory_change($pdo, $owner_id, $currUser, 'inventory.update', $item, $afterItem);
             } else {
                 $unlocked = isset($_SESSION['finance_unlocked_' . $user_id]) && $_SESSION['finance_unlocked_' . $user_id] === true;
                 $can_edit_finance = can_manage_financial_values($perm_finance, $ownerData, [$new_status], $unlocked);
@@ -618,20 +622,21 @@ try {
                 if (!$returning || $item['status'] !== 'PARTS_SOLD') throw new HttpException('仅已售配件支持指定退回数量。',400);
                 $remaining = (int)$item['quantity'] - $returnQty;
                 if ($remaining > 0) {
-                    $values = resize_sold_part($pdo, $owner_id, $currUser, $item, $remaining);
+                    $values = resize_sold_part($pdo, $owner_id, $currUser, $item, $remaining, expense: $expense);
                     require_sold_record_details('PARTS_SOLD', (string)$item['receiver'], (float)$values['collected_amount']);
                     $pdo->prepare("UPDATE inventory_items SET quantity=?,cost_rmb=?,freight=?,collected_amount=?,part_origin_id=?,sale_basis_qty=?,sale_basis_amount=?,row_version=row_version+1 WHERE id=? AND user_id=?")
                         ->execute([$remaining,$values['cost_rmb'],$values['freight'],$values['collected_amount'],$values['part_origin_id'],$values['sale_basis_qty'],$values['sale_basis_amount'],$id,$owner_id]);
                     $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
-                    record_inventory_change($pdo, $owner_id, $currUser, 'inventory.return', $item, $afterItem, $expense);
+                    record_inventory_change($pdo, $owner_id, $currUser, 'inventory.return', $item, $afterItem);
                     return;
                 }
             }
             if ($item['status'] === $new_status) throw new HttpException('记录已在目标仓库。', 409);
-            $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id = ? AND user_id = ?");
-            $stmt->execute([$new_status, $id, $owner_id]);
+            $cost = bounded_money($item['cost_rmb'] + $expense, '回仓成本');
+            $stmt = $pdo->prepare("UPDATE inventory_items SET status = ?, cost_rmb = ?, status_date = CURRENT_DATE(), status_timestamp = CURRENT_TIMESTAMP(), row_version=row_version+1 WHERE id = ? AND user_id = ?");
+            $stmt->execute([$new_status, $cost, $id, $owner_id]);
             $afterItem = require_tenant_item($pdo, $id, $owner_id, true);
-            record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $item, $afterItem, $expense);
+            record_inventory_change($pdo, $owner_id, $currUser, 'inventory.status', $item, $afterItem);
         });
         echo json_encode(['status' => 'success']);
     }

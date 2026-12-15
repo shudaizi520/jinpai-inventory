@@ -6,9 +6,37 @@ const vm = require('node:vm');
 
 // Execute the actual page functions; only the DOM and HTTP boundary are simulated.
 const source = fs.readFileSync(path.join(__dirname, '../../php/index.php'), 'utf8');
-const state = source.slice(source.indexOf('let lastKnownUpdate ='), source.indexOf('function rowVersionFor'));
+const state = source.slice(source.indexOf('let lastKnownUpdate ='), source.indexOf('window.onload = async'));
 const manual = source.slice(source.indexOf('async function loadData('), source.indexOf('function renderTable('));
 const polling = source.slice(source.indexOf('// === ⚡ 性能版静默刷新'), source.indexOf('setInterval(silentRefresh, 10000)'));
+
+test('a new toast remains visible past the old notice deadline, then dismisses itself', () => {
+    let now = 0;
+    const timers = new Map(), classes = new Set();
+    const toast = {
+        set className(value) { classes.clear(); value.split(' ').forEach(key=>classes.add(key)); },
+        classList:{add:(...keys)=>keys.forEach(key=>classes.add(key)), remove:(...keys)=>keys.forEach(key=>classes.delete(key))},
+        appendChild(node) { this.message = node.textContent; },
+    };
+    const page = {
+        window:{}, document:{getElementById:()=>toast, createElement:()=>({})},
+        setTimeout(fn,ms) { timers.set(fn,now+ms); return fn; },
+        clearTimeout(fn) { timers.delete(fn); },
+    };
+    const tick = ms => {
+        now += ms;
+        for (const [fn,deadline] of timers) if (deadline <= now) { timers.delete(fn); fn(); }
+    };
+    vm.runInNewContext(source.slice(source.indexOf('// 核心 Toast'),source.indexOf('window.alert = function')), page);
+    page.window.sysToast('第一次');
+    tick(2500);
+    page.window.sysToast('第二次','success');
+    tick(600);
+    assert.equal(toast.message,'第二次');
+    assert.ok(classes.has('opacity-100'));
+    tick(2400);
+    assert.ok(classes.has('opacity-0'));
+});
 
 function deferred() {
     let resolve;
@@ -19,6 +47,7 @@ function deferred() {
 function setup(request, render) {
     const storage = new Map();
     const elements = new Map();
+    const notices = [];
     let selected = false;
     const context = vm.createContext({
         URLSearchParams, Date,
@@ -42,7 +71,8 @@ function setup(request, render) {
         },
         escapeHTML: value => String(value),
         renderSummaryPanels() {},
-        renderTable() { if (render) render(); },
+        alert(message) { notices.push(message); },
+        renderTable(ids = []) { if (render) render(Array.from(ids)); },
     });
     vm.runInContext(`
         let currentTab = 'US', currentSearchTerm = '', currentDateFilter = null;
@@ -55,10 +85,34 @@ function setup(request, render) {
         ${polling}
     `, context);
     return {
+        notices,
         run: expression => vm.runInContext(expression, context),
         lock: () => storage.set('sys_global_locked', '1'),
         select: () => { selected = true; },
     };
+}
+
+for (const [scenario, saved, versions, expected] of [
+    ['only the edited row advanced', ['3'], [5,8], ['3','5']],
+    ['an unselected row was edited', ['7'], [4,8], ['3','5']],
+    ['all rows advanced once after a batch edit', ['3','5'], [5,9], ['3','5']],
+    ['a peer was edited', ['3'], [5,9], []],
+    ['a peer moved out of the warehouse', ['3'], [5,null], []],
+    ['the saved row changed again before refresh', ['3'], [6,8], []],
+    ['another edit followed a batch edit', ['3','5'], [5,10], []],
+    ['no selected row is on the page', ['3'], [null,null], []],
+]) {
+    test('selection after saving when ' + scenario, async () => {
+        const rows = [3,5].map((id,i) => ({id,row_version:versions[i]})).filter(row => row.row_version !== null);
+        rows.push({id:7,row_version:6});
+        let restored;
+        const page = setup(async params => params.get('action') === 'check_update'
+            ? revision(2) : {...list(7),data:rows,total:rows.length}, ids => { restored = ids; });
+        await page.run('reloadAfterEdit({3:4,5:8}, ' + JSON.stringify(saved) + ')');
+        assert.deepEqual(restored, expected);
+        assert.equal(page.notices.length, expected.length ? 0 : 1);
+        if (!expected.length) assert.match(page.notices[0], /重新勾选/);
+    });
 }
 
 const revision = value => ({ status: 'success', last_update: String(value) });

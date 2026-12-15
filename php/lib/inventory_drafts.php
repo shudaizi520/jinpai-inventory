@@ -75,6 +75,13 @@ function inventory_draft_request(PDO $pdo, array $user, array $owner, array $req
         }
     }
     $draft = compact('mode', 'tab', 'versions', 'fields');
+    // An edit still targets a single record. Its selection is only for restoring the list.
+    $selection = $data['selection'] ?? [];
+    if ($mode === 'edit' && $selection !== []) {
+        if (!is_array($selection)) throw new HttpException('草稿勾选记录无效。', 400);
+        $selectedIds = parse_ids(implode(',', array_keys($selection)), 50);
+        $draft['selection'] = parse_version_map(json_encode($selection), $selectedIds);
+    }
     $draft['page'] = positive_int_input($data['page'] ?? 1, '页码', 100000);
     $draft['query'] = bounded_text($data['query'] ?? '', '搜索词', 100);
     $draft['date'] = bounded_text($data['date'] ?? '', '日期筛选', 20);

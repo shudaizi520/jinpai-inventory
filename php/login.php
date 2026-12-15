@@ -186,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['api_action'])) {
     <title>登录 - 金牌卖家进销存</title>
     <script src="assets/theme.js?v=1"></script>
     <link rel="icon" type="image/svg+xml" href="assets/inventory-logo.svg?v=20261215.3">
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.4">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261215.9">
 </head>
 <body class="access-page sign-in">
     <main class="login-shell">
