@@ -60,7 +60,7 @@ if ($registrationClosed) {
         ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     </style>
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.9">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261216.1">
 </head>
 <body class="access-page">
     <div class="access-box registration-box">

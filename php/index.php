@@ -147,7 +147,6 @@ if ($is_initial_admin) {
         .ws-footer { justify-content:space-between; flex-wrap:wrap; color:var(--ws-dim); border-top:1px solid var(--ws-line); padding:16px 24px; }
         .ws-footer b { color:var(--ws-ink); font-weight:600; }
         #wsTotals { flex-wrap:wrap; gap:16px; }
-        .periods small { grid-column:1/-1; color:var(--ws-dim); font-size:12px; }
         #returnFields { margin-top:16px; text-align:left; font-size:14px; }
         #returnFields label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:10px 0; }
         #returnFields label[hidden] { display:none; }
@@ -252,7 +251,7 @@ if ($is_initial_admin) {
         #auditDetail dl div { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--ws-line) }
         #auditDetail dd { font-variant-numeric:tabular-nums; text-align:right; overflow-wrap:anywhere }
     </style>
-    <link rel="stylesheet" href="assets/workstation.css?v=20261215.9">
+    <link rel="stylesheet" href="assets/workstation.css?v=20261216.1">
 </head>
 <body data-draft-owner="<?= (int) $owner_id ?>-<?= (int) $currentUser['id'] ?>" class="text-slate-800 antialiased selection:bg-[#8B0000] selection:text-white">
     <script>
@@ -1547,7 +1546,7 @@ if ($is_initial_admin) {
         periods.className = 'periods';
         periods.setAttribute('aria-label', '按年份或月份筛选');
         const sales = ['SOLD','PARTS_SOLD'].includes(currentTab);
-        function period(label, {count, profit, returned}, filterable = true) {
+        function period(label, {count, profit}, filterable = true) {
             const button = document.createElement(filterable ? 'button' : 'div');
             if (filterable) {
                 button.setAttribute('aria-pressed', String(currentDateFilter === label));
@@ -1556,7 +1555,7 @@ if ($is_initial_admin) {
             const title = document.createElement('span');
             title.textContent = label || '全部时间';
             const quantity = document.createElement('span');
-            quantity.textContent = (sales && returned ? '净售 ' : '') + count + ' 件';
+            quantity.textContent = count + (sales ? '件' : ' 件');
             button.append(title, quantity);
             if (showFinance) {
                 const value = document.createElement('strong');
@@ -1564,17 +1563,12 @@ if ($is_initial_admin) {
                 value.className = profit < 0 ? 'text-emerald-700' : profit > 0 ? 'text-red-700' : '';
                 button.append(value);
             }
-            if (returned) {
-                const detail = document.createElement('small');
-                detail.textContent = '退回 ' + returned + ' 件';
-                button.append(detail);
-            }
             periods.append(button);
         }
         // Year cards cover the keyword across all dates, even when a single month is selected.
         const years = Object.values(summaryData.years);
         const sum = key => years.reduce((n, year) => n + (year[key] || 0), 0);
-        period(null, {count:sum('count'), profit:showFinance ? sum('profit') : 0, returned:sum('returned')});
+        period(null, {count:sum('count'), profit:showFinance ? sum('profit') : 0});
         for (const values of [summaryData.years, summaryData.months]) {
             for (const key of Object.keys(values || {}).sort().reverse()) {
                 if (!key.startsWith('历史未知')) period(key, values[key]);
@@ -1584,12 +1578,6 @@ if ($is_initial_admin) {
         const undated = summaryData.months?.['历史未知月'];
         if (undated) period('日期未记录', undated, false);
         panel.append(periods);
-        if (sales && sum('returned')) {
-            const note = document.createElement('p');
-            note.className = 'text-xs text-slate-500 mt-1';
-            note.textContent = '看板按成交和退回月份统计，下表仅列出当前仍在已售仓的记录。';
-            panel.append(note);
-        }
         panel.classList.remove('hidden');
         const chosen = periods.querySelector('[aria-pressed=true]');
         if (chosen) periods.scrollLeft = chosen.offsetLeft - periods.clientWidth / 2 + chosen.clientWidth / 2;

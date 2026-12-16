@@ -79,10 +79,6 @@ body input.custom-checkbox:indeterminate::after { content:"";width:8px;height:2p
 .ws-scroll td.ws-code { white-space:normal;max-width:16rem }
 @media (width > 44rem) {
     .ws-scroll .ws-operation { position:sticky;right:0;z-index:1 }
-    .ws-scroll .ws-operation::before {
-        content:"";position:absolute;inset:0 100% 0 auto;width:10px;pointer-events:none;
-        border-right:1px solid var(--ws-line);background:linear-gradient(to left,#0001,transparent);
-    }
     .ws-scroll td.ws-operation { background:inherit }
     .ws-scroll td.ws-operation:has(.ws-row > button[aria-expanded=true]) { z-index:11 }
 }
