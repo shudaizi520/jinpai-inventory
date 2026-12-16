@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/lib/auth.php';
+require_once __DIR__ . '/lib/authorization.php';
 
 try {
     $currentUser = require_current_session_user($pdo);
@@ -38,45 +39,36 @@ $perm_download_tpl = $currentUser['perm_download_tpl'] ?? 1;
 $perm_import = $currentUser['perm_import'] ?? 1;
 $perm_add = $currentUser['perm_add'] ?? 1;
 $perm_export = $currentUser['perm_export'] ?? 1;
-$is_sub_account = ($currentUser['parent_id'] > 0) ? true : false;
-$owner_id = $is_sub_account ? $currentUser['parent_id'] : $_SESSION['user_id'];
-
-$stmt_owner = $pdo->prepare("SELECT * FROM users WHERE id = ?");
-$stmt_owner->execute([$owner_id]);
-$ownerData = $stmt_owner->fetch(PDO::FETCH_ASSOC);
-
-$p_us = $currentUser['perm_tab_us'] ?? 1;
-$p_transit = $currentUser['perm_tab_transit'] ?? 1;
-$p_cn = $currentUser['perm_tab_cn'] ?? 1;
-$p_sold = $currentUser['perm_tab_sold'] ?? 1;
-$p_repair = $currentUser['perm_tab_repair'] ?? 1;
-$p_repair_done = $currentUser['perm_tab_repair_done'] ?? 1;
-$p_parts = $currentUser['perm_tab_parts'] ?? 1;
-$p_parts_sold = $currentUser['perm_tab_parts_sold'] ?? 1;
-
+$is_sub_account = $currentUser['parent_id'] > 0;
+$owner_id = tenant_id($currentUser);
+$ownerData = $currentUser;
 if ($is_sub_account) {
-    if (($ownerData['perm_tab_us'] ?? 1) == 0) $p_us = 0;
-    if (($ownerData['perm_tab_transit'] ?? 1) == 0) $p_transit = 0;
-    if (($ownerData['perm_tab_cn'] ?? 1) == 0) $p_cn = 0;
-    if (($ownerData['perm_tab_sold'] ?? 1) == 0) $p_sold = 0;
-    if (($ownerData['perm_tab_repair'] ?? 1) == 0) $p_repair = 0;
-    if (($ownerData['perm_tab_repair_done'] ?? 1) == 0) $p_repair_done = 0;
-    if (($ownerData['perm_tab_parts'] ?? 1) == 0) $p_parts = 0;
-    if (($ownerData['perm_tab_parts_sold'] ?? 1) == 0) $p_parts_sold = 0;
+    $stmt_owner = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+    $stmt_owner->execute([$owner_id]);
+    $ownerData = $stmt_owner->fetch(PDO::FETCH_ASSOC);
 }
 
-$l_us = $ownerData['lock_tab_us'] ?? 0;
-$l_transit = $ownerData['lock_tab_transit'] ?? 0;
-$l_cn = $ownerData['lock_tab_cn'] ?? 0;
-$l_sold = $ownerData['lock_tab_sold'] ?? 1;
-$l_repair = $ownerData['lock_tab_repair'] ?? 0;
-$l_repair_done = $ownerData['lock_tab_repair_done'] ?? 0;
-$l_parts = $ownerData['lock_tab_parts'] ?? 0;
-$l_parts_sold = $ownerData['lock_tab_parts_sold'] ?? 1;
+// 标签、表单和仓库设置共用名称与顺序，可见范围与库存接口一致。
+$warehouses = [
+    'US' => ['key'=>'us', 'section'=>'devices', 'name'=>'美国仓'],
+    'TRANSIT' => ['key'=>'transit', 'section'=>'devices', 'name'=>'国外途中'],
+    'CN_WH' => ['key'=>'cn', 'section'=>'devices', 'name'=>'国内仓'],
+    'SOLD' => ['key'=>'sold', 'section'=>'devices', 'name'=>'已售出', 'option'=>'已售'],
+    'PARTS' => ['key'=>'parts', 'section'=>'parts', 'name'=>'零配件仓'],
+    'PARTS_SOLD' => ['key'=>'parts_sold', 'section'=>'parts', 'name'=>'已售配件'],
+    'REPAIR' => ['key'=>'repair', 'section'=>'repair', 'name'=>'维修中', 'option'=>'售后维修'],
+    'REPAIR_DONE' => ['key'=>'repair_done', 'section'=>'repair', 'name'=>'维修完毕'],
+];
+$allowed = $ownerData ? allowed_statuses($currentUser, $ownerData) : [];
+$visibleWarehouses = array_intersect_key($warehouses, array_flip($allowed));
+$sections = array_column($visibleWarehouses, 'section');
+$initialTab = isset($visibleWarehouses['CN_WH']) ? 'CN_WH' : (array_key_first($visibleWarehouses) ?? 'NONE');
+$lockTabs = [];
+foreach (INVENTORY_STATUS_LOCKS as $status => $column) {
+    $lockTabs[$status] = (int) ($ownerData[$column] ?? in_array($status, ['SOLD', 'PARTS_SOLD'], true));
+}
 
-// --- 修改：只有初始主账号 (role 为 admin) 才能看到系统人数统计 ---
-$user_count = 0;
-$is_initial_admin = (isset($currentUser['role']) && $currentUser['role'] === 'admin');
+$is_initial_admin = ($currentUser['role'] ?? '') === 'admin';
 if ($is_initial_admin) {
     $stmt = $pdo->query("SELECT COUNT(*) FROM users");
     $user_count = $stmt->fetchColumn();
@@ -237,8 +229,7 @@ if ($is_initial_admin) {
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-        .hide-scrollbar::-webkit-scrollbar { display: none; }
-            .draft-status { grid-column:1/-1; font-size:13px; line-height:1.5; margin:0 0 8px }
+        .draft-status { grid-column:1/-1; font-size:13px; line-height:1.5; margin:0 0 8px }
         #draftConflict { margin:auto; width:min(440px,92vw); padding:24px; border:0; border-radius:14px; color:var(--ws-ink); font-size:14px }
         #draftConflict::backdrop { background:#0f172a66 }
         #draftConflict h3 { font-size:17px; font-weight:600; margin-bottom:10px }
@@ -278,60 +269,17 @@ if ($is_initial_admin) {
             return apiFetch('api_inventory.php', {method:'POST', body, signal:globalThis.AbortSignal?.timeout?.(12000)});
         }
 
-        const phpTag = '<' + '?php';
-        const parsePHP = (str, def) => {
-            if (str.trim().startsWith(phpTag) || str.includes(phpTag)) return def;
-            const num = parseInt(str, 10);
-            return isNaN(num) ? def : num;
-        };
-
-        const PERM_FINANCE = parsePHP("<?php echo $perm_finance; ?>", 1);
-        const PERM_EDIT = parsePHP("<?php echo $perm_edit; ?>", 1);
-        const PERM_DELETE = parsePHP("<?php echo $perm_delete; ?>", 1);
-        const PERM_DOWNLOAD_TPL = parsePHP("<?php echo $perm_download_tpl; ?>", 1);
-        const PERM_IMPORT = parsePHP("<?php echo $perm_import; ?>", 1);
-        const PERM_ADD = parsePHP("<?php echo $perm_add; ?>", 1);
-        const PERM_EXPORT = parsePHP("<?php echo $perm_export; ?>", 1);
-        const rawSubAcc = "<?php echo $is_sub_account ? 'true' : 'false'; ?>";
-        const IS_SUB_ACCOUNT = (rawSubAcc.trim().startsWith(phpTag) || rawSubAcc.includes(phpTag)) ? false : (rawSubAcc === 'true');
-
-        let TIMEOUT_MINUTES = parsePHP("<?php echo $timeout_minutes; ?>", 20);
-        const LOCK_TABS = {
-            'US': parsePHP("<?php echo $l_us; ?>", 0),
-            'TRANSIT': parsePHP("<?php echo $l_transit; ?>", 0),
-            'CN_WH': parsePHP("<?php echo $l_cn; ?>", 0),
-            'SOLD': parsePHP("<?php echo $l_sold; ?>", 1),
-            'REPAIR': parsePHP("<?php echo $l_repair; ?>", 0),
-            'REPAIR_DONE': parsePHP("<?php echo $l_repair_done; ?>", 0),
-            'PARTS': parsePHP("<?php echo $l_parts; ?>", 0),
-            'PARTS_SOLD': parsePHP("<?php echo $l_parts_sold; ?>", 1)
-        };
-
+        const PERM_FINANCE = <?= (int) $perm_finance ?>;
+        const PERM_EDIT = <?= (int) $perm_edit ?>;
+        const PERM_DELETE = <?= (int) $perm_delete ?>;
+        const PERM_DOWNLOAD_TPL = <?= (int) $perm_download_tpl ?>;
+        const PERM_IMPORT = <?= (int) $perm_import ?>;
+        const PERM_ADD = <?= (int) $perm_add ?>;
+        const PERM_EXPORT = <?= (int) $perm_export ?>;
+        const LOCK_TABS = <?= json_encode($lockTabs) ?>;
+        let TIMEOUT_MINUTES = <?= (int) $timeout_minutes ?>;
         let isFinanceUnlocked = false;
-        let currentTab = '';
-
-        const p_cn = parsePHP("<?php echo $p_cn; ?>", 1);
-        const p_us = parsePHP("<?php echo $p_us; ?>", 1);
-        const p_transit = parsePHP("<?php echo $p_transit; ?>", 1);
-        const p_sold = parsePHP("<?php echo $p_sold; ?>", 1);
-        const p_repair = parsePHP("<?php echo $p_repair; ?>", 1);
-        const p_repair_done = parsePHP("<?php echo $p_repair_done; ?>", 1);
-        const p_parts = parsePHP("<?php echo $p_parts; ?>", 1);
-        const p_parts_sold = parsePHP("<?php echo $p_parts_sold; ?>", 1);
-
-        if(p_cn === 1) currentTab = 'CN_WH';
-        if (!currentTab) {
-            const availableTabs = [];
-            if(p_us === 1) availableTabs.push('US');
-            if(p_transit === 1) availableTabs.push('TRANSIT');
-            if(p_sold === 1) availableTabs.push('SOLD');
-            if(p_parts === 1) availableTabs.push('PARTS');
-            if(p_parts_sold === 1) availableTabs.push('PARTS_SOLD');
-            if(p_repair === 1) availableTabs.push('REPAIR');
-            if(p_repair_done === 1) availableTabs.push('REPAIR_DONE');
-            if(availableTabs.length > 0) currentTab = availableTabs[0];
-        }
-        if (!currentTab) currentTab = 'NONE';
+        let currentTab = <?= json_encode($initialTab) ?>;
 
         // === 🌟 1. 全局活跃度共享（带防卡顿优化） ===
         let tabLastActive = Date.now();
@@ -489,19 +437,17 @@ if ($is_initial_admin) {
         <path id="ws-trash" d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
         <path id="ws-plus" d="M12 4v16M4 12h16"/>
         <path id="ws-close" d="M6 6l12 12M18 6 6 18"/>
-        <path id="ws-check" d="M4 12l5 5L20 6"/>
-        <path id="ws-money" d="M8 4l4 6 4-6M6 10h12m-12 5h12m-6-5v10"/>
     </svg>
     <header class="ws-head">
         <h1><img width="36" height="36" src="assets/inventory-logo.svg?v=20261215.3" alt="">金牌卖家</h1>
         <nav aria-label="业务分类">
-            <?php if ($p_us == 1 || $p_transit == 1 || $p_cn == 1 || $p_sold == 1): ?>
+            <?php if (in_array('devices', $sections, true)): ?>
             <button data-section="devices" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17V5h16v12M2 17h20v2H2zM10 8h4"/></svg>整机库存</button>
             <?php endif; ?>
-            <?php if ($p_parts == 1 || $p_parts_sold == 1): ?>
+            <?php if (in_array('parts', $sections, true)): ?>
             <button data-section="parts" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>零配件</button>
             <?php endif; ?>
-            <?php if ($p_repair == 1 || $p_repair_done == 1): ?>
+            <?php if (in_array('repair', $sections, true)): ?>
             <button data-section="repair" onclick="switchSection(this)"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14.2 4.4a5.5 5.5 0 0 0-6.9 7L2.9 16a3.1 3.1 0 1 0 4.4 4.4l4.6-4.6a5.6 5.6 0 0 0 7-7l-3.7 3.5-3-1-1-3.2z"/></svg>售后维修</button>
             <?php endif; ?>
         </nav>
@@ -519,7 +465,7 @@ if ($is_initial_admin) {
                     <svg class="w-4 h-4 opacity-70" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                 </button>
                 <div id="userMenu" class="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-100 hidden flex-col py-1.5 text-slate-700 z-50">
-                    <?php if(!empty($is_initial_admin) && $is_initial_admin): ?>
+                    <?php if ($is_initial_admin): ?>
                     <div class="px-4 py-2 bg-slate-50 text-[11px] font-bold text-slate-400 border-b border-slate-100 mb-1">
                         系统当前有 <?php echo $user_count; ?> 位用户注册
                     </div>
@@ -539,14 +485,9 @@ if ($is_initial_admin) {
         <div class="ws-panel">
             <div class="ws-bar">
                 <div class="ws-tabs" role="group" aria-label="仓库和状态">
-                    <?php if ($p_us == 1): ?><button data-section="devices" onclick="switchTab('US')" id="tab_US" class="tab-btn" hidden>美国仓</button><?php endif; ?>
-                    <?php if ($p_transit == 1): ?><button data-section="devices" onclick="switchTab('TRANSIT')" id="tab_TRANSIT" class="tab-btn" hidden>国外途中</button><?php endif; ?>
-                    <?php if ($p_cn == 1): ?><button data-section="devices" onclick="switchTab('CN_WH')" id="tab_CN_WH" class="tab-btn" hidden>国内仓</button><?php endif; ?>
-                    <?php if ($p_sold == 1): ?><button data-section="devices" onclick="switchTab('SOLD')" id="tab_SOLD" class="tab-btn" hidden>已售出</button><?php endif; ?>
-                    <?php if ($p_parts == 1): ?><button data-section="parts" onclick="switchTab('PARTS')" id="tab_PARTS" class="tab-btn" hidden>零配件仓</button><?php endif; ?>
-                    <?php if ($p_parts_sold == 1): ?><button data-section="parts" onclick="switchTab('PARTS_SOLD')" id="tab_PARTS_SOLD" class="tab-btn" hidden>已售配件</button><?php endif; ?>
-                    <?php if ($p_repair == 1): ?><button data-section="repair" onclick="switchTab('REPAIR')" id="tab_REPAIR" class="tab-btn" hidden>维修中</button><?php endif; ?>
-                    <?php if ($p_repair_done == 1): ?><button data-section="repair" onclick="switchTab('REPAIR_DONE')" id="tab_REPAIR_DONE" class="tab-btn" hidden>维修完毕</button><?php endif; ?>
+                    <?php foreach ($visibleWarehouses as $status => $warehouse): ?>
+                    <button data-section="<?= $warehouse['section'] ?>" onclick="switchTab('<?= $status ?>')" id="tab_<?= $status ?>" class="tab-btn" hidden><?= $warehouse['name'] ?></button>
+                    <?php endforeach; ?>
                 </div>
                 <div class="ws-tools">
                     <button id="resumeDraft" class="ws-files" hidden>恢复草稿</button>
@@ -815,18 +756,11 @@ if ($is_initial_admin) {
                             <table class="warehouse-settings">
                                 <thead><tr><th>仓库 / 状态</th><th>显示</th><th>锁定成本与利润</th></tr></thead>
                                 <tbody>
-                                <?php
-                                $warehouses = [
-                                    'us'=>['美国仓',$p_us,$l_us], 'transit'=>['国外途中',$p_transit,$l_transit],
-                                    'cn'=>['国内仓',$p_cn,$l_cn], 'sold'=>['已售出',$p_sold,$l_sold],
-                                    'parts'=>['零配件仓',$p_parts,$l_parts], 'parts_sold'=>['已售配件',$p_parts_sold,$l_parts_sold],
-                                    'repair'=>['维修中',$p_repair,$l_repair], 'repair_done'=>['维修完毕',$p_repair_done,$l_repair_done],
-                                ];
-                                foreach ($warehouses as $key => [$name,$visible,$locked]): ?>
+                                <?php foreach ($warehouses as $status => ['key'=>$key, 'name'=>$name]): ?>
                                     <tr>
                                         <th scope="row"><?= $name ?></th>
-                                        <td><label><input type="checkbox" id="master_tab_<?= $key ?>" aria-label="显示<?= $name ?>" class="custom-checkbox" <?= $visible ? 'checked' : '' ?>></label></td>
-                                        <td><label><input type="checkbox" id="master_lock_<?= $key ?>" aria-label="锁定<?= $name ?>成本与利润" class="custom-checkbox" <?= $locked ? 'checked' : '' ?>></label></td>
+                                        <td><label><input type="checkbox" id="master_tab_<?= $key ?>" aria-label="显示<?= $name ?>" class="custom-checkbox" <?= isset($visibleWarehouses[$status]) ? 'checked' : '' ?>></label></td>
+                                        <td><label><input type="checkbox" id="master_lock_<?= $key ?>" aria-label="锁定<?= $name ?>成本与利润" class="custom-checkbox" <?= $lockTabs[$status] ? 'checked' : '' ?>></label></td>
                                     </tr>
                                 <?php endforeach; ?>
                                 </tbody>
@@ -997,8 +931,8 @@ if ($is_initial_admin) {
                     <fieldset>
                         <legend>可见仓库</legend>
                         <div class="permission-grid warehouse-grid">
-                            <?php foreach ($warehouses ?? [] as $key=>$warehouse): ?>
-                                <label><input type="checkbox" id="sub_perm_<?= $key ?>" class="custom-checkbox"><?= $warehouse[0] ?></label>
+                            <?php foreach (($is_sub_account ? [] : $warehouses) as ['key'=>$key, 'name'=>$name]): ?>
+                                <label><input type="checkbox" id="sub_perm_<?= $key ?>" class="custom-checkbox"><?= $name ?></label>
                             <?php endforeach; ?>
                         </div>
                     </fieldset>
@@ -1037,14 +971,9 @@ if ($is_initial_admin) {
                         <div class="col-span-2 sm:col-span-1">
                             <label class="block text-sm font-bold text-slate-700 mb-1">状态</label>
                             <select id="form_status" name="status" onchange="toggleModalFields()" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 outline-none focus:bg-white focus:border-[#8B0000] focus:ring-1 focus:ring-[#8B0000] transition-all">
-                                <?php if($p_us == 1): ?><option value="US">美国仓</option><?php endif; ?>
-                                <?php if($p_transit == 1): ?><option value="TRANSIT">国外途中</option><?php endif; ?>
-                                <?php if($p_cn == 1): ?><option value="CN_WH">国内仓</option><?php endif; ?>
-                                <?php if($p_sold == 1): ?><option value="SOLD">已售</option><?php endif; ?>
-                                <?php if($p_parts == 1): ?><option value="PARTS">零配件仓</option><?php endif; ?>
-                                <?php if($p_parts_sold == 1): ?><option value="PARTS_SOLD">已售配件</option><?php endif; ?>
-                                <?php if($p_repair == 1): ?><option value="REPAIR">售后维修</option><?php endif; ?>
-                                <?php if($p_repair_done == 1): ?><option value="REPAIR_DONE">维修完毕</option><?php endif; ?>
+                                <?php foreach ($visibleWarehouses as $status => $warehouse): ?>
+                                <option value="<?= $status ?>"><?= $warehouse['option'] ?? $warehouse['name'] ?></option>
+                                <?php endforeach; ?>
                             </select>
                         </div>
                         <div class="col-span-2 sm:col-span-1">
@@ -1166,6 +1095,14 @@ if ($is_initial_admin) {
 
     function inventoryViewKey() {
         return JSON.stringify([currentTab, currentSearchTerm, currentDateFilter, currentPage, isFinanceUnlocked]);
+    }
+
+    function inventoryListUrl() {
+        const params = new URLSearchParams({
+            action: 'list', status: currentTab, keyword: currentSearchTerm,
+            dateFilter: currentDateFilter || '', page: currentPage, limit: ITEMS_PER_PAGE
+        });
+        return INVENTORY_API_URL + '?' + params;
     }
 
     function inventoryScreenLocked() {
@@ -1612,16 +1549,7 @@ if ($is_initial_admin) {
                 }
             } catch (e) {}
             if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || inventoryScreenLocked()) return;
-            const params = new URLSearchParams({
-                action: 'list',
-                status: currentTab,
-                keyword: currentSearchTerm,
-                dateFilter: currentDateFilter || '',
-                page: currentPage,
-                limit: ITEMS_PER_PAGE,
-                unlocked: isFinanceUnlocked ? '1' : '0'
-            });
-            const r = await apiFetch(`${INVENTORY_API_URL}?${params.toString()}`);
+            const r = await apiFetch(inventoryListUrl());
             const j = await r.json();
             if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || inventoryScreenLocked()) return;
 
@@ -1953,7 +1881,6 @@ if ($is_initial_admin) {
         fd.append('action', 'batch_edit');
         fd.append('ids', ids.join(','));
         fd.append('versions', JSON.stringify(selection));
-        fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
         let hu = false;
         ['chk_batch_no', 'chk_batch_config', 'chk_batch_receiver', 'chk_batch_remarks', 'chk_batch_cost', 'chk_batch_freight', 'chk_batch_collected_amount'].forEach(id => {
@@ -2354,7 +2281,6 @@ if ($is_initial_admin) {
             fd.append('freight', inventoryTotalFromUnit(fd.get('unit_freight'), qty, existingItem?.freight, previousQty));
             fd.append('collected_amount', inventoryTotalFromUnit(fd.get('unit_collected'), qty, existingItem?.collected_amount, previousQty));
             if (!fd.has('action')) fd.set('action', 'save');
-            fd.append('unlocked', isFinanceUnlocked ? '1' : '0');
 
             const r = await submitInventoryMutation(INVENTORY_API_URL, {method: 'POST', body: fd});
             const j = await r.json();
@@ -2428,30 +2354,10 @@ if ($is_initial_admin) {
     }
 
     function openSettingsModal() {
-        // --- 新增：每次打开设置面板时，强制把复选框恢复到真实的全局变量状态 ---
-        if (!IS_SUB_ACCOUNT) {
-            // 1. 恢复可见性配置
-            if(document.getElementById('master_tab_us')) document.getElementById('master_tab_us').checked = (p_us === 1);
-            if(document.getElementById('master_tab_transit')) document.getElementById('master_tab_transit').checked = (p_transit === 1);
-            if(document.getElementById('master_tab_cn')) document.getElementById('master_tab_cn').checked = (p_cn === 1);
-            if(document.getElementById('master_tab_sold')) document.getElementById('master_tab_sold').checked = (p_sold === 1);
-            if(document.getElementById('master_tab_parts')) document.getElementById('master_tab_parts').checked = (p_parts === 1);
-            if(document.getElementById('master_tab_parts_sold')) document.getElementById('master_tab_parts_sold').checked = (p_parts_sold === 1);
-            if(document.getElementById('master_tab_repair')) document.getElementById('master_tab_repair').checked = (p_repair === 1);
-            if(document.getElementById('master_tab_repair_done')) document.getElementById('master_tab_repair_done').checked = (p_repair_done === 1);
-
-            // 2. 恢复保险箱锁配置
-            if(document.getElementById('master_lock_us')) document.getElementById('master_lock_us').checked = (LOCK_TABS['US'] === 1);
-            if(document.getElementById('master_lock_transit')) document.getElementById('master_lock_transit').checked = (LOCK_TABS['TRANSIT'] === 1);
-            if(document.getElementById('master_lock_cn')) document.getElementById('master_lock_cn').checked = (LOCK_TABS['CN_WH'] === 1);
-            if(document.getElementById('master_lock_sold')) document.getElementById('master_lock_sold').checked = (LOCK_TABS['SOLD'] === 1);
-            if(document.getElementById('master_lock_parts')) document.getElementById('master_lock_parts').checked = (LOCK_TABS['PARTS'] === 1);
-            if(document.getElementById('master_lock_parts_sold')) document.getElementById('master_lock_parts_sold').checked = (LOCK_TABS['PARTS_SOLD'] === 1);
-            if(document.getElementById('master_lock_repair')) document.getElementById('master_lock_repair').checked = (LOCK_TABS['REPAIR'] === 1);
-            if(document.getElementById('master_lock_repair_done')) document.getElementById('master_lock_repair_done').checked = (LOCK_TABS['REPAIR_DONE'] === 1);
-        }
-        // -------------------------------------------------------------------
-
+        // 丢弃上次关闭设置时未保存的改动。
+        document.querySelectorAll('.warehouse-settings input[type="checkbox"]').forEach(box => {
+            box.checked = box.defaultChecked;
+        });
         document.getElementById('settingsModal').classList.remove('hidden');
         setTimeout(() => document.getElementById('settingsContent').classList.add('modal-enter-active'), 10);
         switchSetTab('pwd');
@@ -3139,7 +3045,7 @@ if ($is_initial_admin) {
                 const requestId = sessionStorage.getItem(retryKey) ?? (Date.now() + '-' +
                     Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join(''));
                 sessionStorage.setItem(retryKey, requestId);
-                const url = `${INVENTORY_API_URL}?action=import&unlocked=${isFinanceUnlocked ? '1' : '0'}`;
+                const url = `${INVENTORY_API_URL}?action=import`;
                 submitted = true;
                 const response = await submitInventoryMutation(url, {
                     method: 'POST',
@@ -3289,17 +3195,7 @@ if ($is_initial_admin) {
                 if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || !canSilentlyRefresh()) return;
                 // 如果是第一次运行，或者别人操作导致时间戳变了，才去拉取全量数据
                 if (lastKnownUpdate === null || checkJson.last_update !== lastKnownUpdate) {
-                    const params = new URLSearchParams({
-                        action: 'list',
-                        status: currentTab,
-                        keyword: currentSearchTerm,
-                        dateFilter: currentDateFilter || '',
-                        page: currentPage,
-                        limit: ITEMS_PER_PAGE,
-                        unlocked: isFinanceUnlocked ? '1' : '0'
-                    });
-
-                    const r = await apiFetch(`${INVENTORY_API_URL}?${params.toString()}`);
+                    const r = await apiFetch(inventoryListUrl());
                     const j = await r.json();
                     if (generation !== inventoryLoadGeneration || viewKey !== inventoryViewKey() || inventoryScreenLocked()) return;
 

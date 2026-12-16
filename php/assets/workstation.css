@@ -204,7 +204,6 @@ body .modal-enter input:disabled:not([type=checkbox]) { background:var(--ws-soft
 #verifyLockContent p { color:var(--ws-text);margin-bottom:8px }
 #verifyLockContent input { text-align:left }
 #lockRecContent .space-y-3 input, #setPanel_pwd select+input { margin-top:4px }
-#lockRecContent .text-orange-800 { color:var(--ws-text) }
 #lockRecContent .border-orange-100 { border-color:var(--ws-line);background:var(--ws-soft) }
 
 /* Settings */
@@ -294,7 +293,6 @@ body.access-page {
     box-shadow:none;padding:8px 16px;border-radius:8px;
 }
 .access-box .space-y-4 select+input { margin-top:4px }
-.access-box .text-orange-800 { color:var(--ws-text) }
 .access-box .border-orange-100 { border-color:var(--ws-line);background:var(--ws-soft) }
 .access-box .font-black { font-weight:600 }
 .access-box .text-slate-400 { font-size:14px;line-height:20px;color:var(--ws-dim) }
@@ -515,7 +513,7 @@ body.sign-in { background:var(--ws-canvas);gap:24px }
 [data-theme=dark] .bg-white { background:var(--ws-surface) }
 [data-theme=dark] :is(.bg-slate-50, .bg-slate-100), [data-theme=dark] #tableHead { background:var(--ws-soft) }
 [data-theme=dark] :is(.border-slate-100, .border-slate-200), [data-theme=dark] #tableBody > tr { border-color:var(--ws-line) }
-[data-theme=dark] :is(.text-slate-300, .text-slate-400, .text-slate-500) { color:var(--ws-dim) }
+[data-theme=dark] :is(.text-slate-400, .text-slate-500) { color:var(--ws-dim) }
 [data-theme=dark] :is(.text-slate-600, .text-slate-700) { color:var(--ws-text) }
 [data-theme=dark] :is(.text-slate-800, .modal-enter h3) { color:var(--ws-ink) }
 [data-theme=dark] :is(.text-red-500, .text-red-600, .text-red-700, .text-\[\#8B0000\], .text-\[\#b51624\]) { color:var(--ws-red) }

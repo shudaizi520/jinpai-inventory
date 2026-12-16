@@ -553,3 +553,48 @@ test('staff login accepts six digits, keeps a blank edit and allows a personal p
         endpoint_login($baseUrl, $staff['sub_user'], $replacement);
     });
 });
+
+test('warehouse tabs and editor options reflect both owner and employee settings', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec('UPDATE users SET perm_tab_us=0, perm_tab_repair=0, perm_tab_repair_done=0 WHERE id=10');
+        $pdo->exec('UPDATE users SET perm_tab_cn=0, perm_tab_sold=0, perm_tab_transit=0 WHERE id=11');
+        foreach ([
+            'endpoint-owner-a' => ['TRANSIT','CN_WH','SOLD','PARTS','PARTS_SOLD'],
+            'endpoint-worker-a' => ['PARTS','PARTS_SOLD'],
+        ] as $username => $expected) {
+            $session = endpoint_login($baseUrl, $username, 'EndpointOwner12!');
+            $html = endpoint_http_request($baseUrl . '/index.php', 'GET', null, [], $session['cookies'])['body'];
+            preg_match_all('/id="tab_([A-Z_]+)"/', $html, $tabs);
+            preg_match('/<select id="form_status".*?<\/select>/s', $html, $select);
+            preg_match_all('/value="([A-Z_]+)"/', $select[0], $options);
+            assert_same($expected, $tabs[1]);
+            assert_same($expected, $options[1]);
+            assert_false(str_contains($html, 'data-section="repair"'));
+        }
+    });
+});
+
+test('one locked warehouse blocks an entire mixed batch cost edit or deletion', function (): void {
+    endpoint_database(function (PDO $pdo, string $baseUrl): void {
+        $pdo->exec('UPDATE users SET lock_tab_us=0, lock_tab_sold=1 WHERE id=10');
+        $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
+        $query = "SELECT id, row_version, cost_rmb FROM inventory_items WHERE user_id=10 AND status IN ('US','SOLD') ORDER BY id";
+        $rows = $pdo->query($query)->fetchAll();
+        assert_same(2, count($rows));
+        $batch = ['ids'=>implode(',', array_column($rows, 'id')),
+            'versions'=>json_encode(array_column($rows, 'row_version', 'id'), JSON_THROW_ON_ERROR)];
+        $post = function (array $data) use ($baseUrl, &$session, $batch): array {
+            return endpoint_json(endpoint_form_request($baseUrl . '/api_inventory.php', $batch + $data, $session['cookies'], $session['csrf']));
+        };
+        foreach ([['action'=>'batch_edit', 'update_cost'=>1, 'unit_cost'=>25], ['action'=>'batch_delete']] as $action) {
+            $result = $post($action);
+            assert_same('error', $result['status']);
+            assert_true(str_contains($result['message'], '锁定'));
+            assert_same($rows, $pdo->query($query)->fetchAll());
+        }
+        $pdo->exec('UPDATE users SET lock_tab_sold=0 WHERE id=10');
+        assert_same('success', $post(['action'=>'batch_delete'])['status']);
+        assert_same([], $pdo->query($query)->fetchAll());
+        assert_same(2, (int) $pdo->query("SELECT COUNT(*) FROM audit_events WHERE tenant_id=10 AND action_type='inventory.delete'")->fetchColumn());
+    });
+});
