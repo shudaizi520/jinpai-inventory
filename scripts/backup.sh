@@ -22,7 +22,18 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-docker compose exec -T db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"' > "$temporary_sql"
+services=$(docker compose --profile maintenance config --services)
+if printf '%s\n' "$services" | grep -qx db; then
+    docker compose exec -T db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"' > "$temporary_sql"
+elif printf '%s\n' "$services" | grep -qx db-tools; then
+    docker compose run -T --rm --no-deps --entrypoint sh db-tools -c '
+        export MYSQL_PWD="$DB_PASSWORD"
+        exec mariadb-dump --single-transaction --skip-lock-tables --skip-add-locks --triggers --hex-blob --default-character-set=utf8mb4 --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" "$DB_NAME"
+    ' > "$temporary_sql"
+else
+    echo 'No supported inventory database service was found in the selected Compose file.' >&2
+    exit 1
+fi
 test -s "$temporary_sql" || { echo 'Database export was empty.' >&2; exit 1; }
 gzip -9 -c "$temporary_sql" > "$temporary_gzip"
 test -s "$temporary_gzip" || { echo 'Backup was empty.' >&2; exit 1; }

@@ -4,7 +4,7 @@ set -eu
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root_dir"
 
-required_files='Dockerfile compose.yaml compose.build.yaml compose.truenas.example.yaml .dockerignore .env.example docker/apache-security.conf php/health.php scripts/docker-entrypoint.sh scripts/healthcheck.php'
+required_files='Dockerfile compose.yaml compose.external.yaml compose.build.yaml compose.truenas.example.yaml compose.truenas.external.example.yaml .dockerignore .env.example docker/apache-security.conf php/health.php scripts/docker-entrypoint.sh scripts/healthcheck.php'
 for file in $required_files; do
     test -f "$file" || { echo "Missing $file" >&2; exit 1; }
 done
@@ -27,6 +27,17 @@ grep -q 'root-password: &root-password replace-me' compose.truenas.example.yaml
 grep -q 'test.*MARIADB_PASSWORD.*change-me' compose.truenas.example.yaml
 grep -q 'MARIADB_ROOT_PASSWORD.*replace-me' compose.truenas.example.yaml
 grep -q 'inventory_db_data:' compose.truenas.example.yaml
+for file in compose.external.yaml compose.truenas.external.example.yaml; do
+    grep -q 'host.docker.internal:host-gateway' "$file"
+    grep -q 'DB_HOST:' "$file"
+    grep -q 'DB_PASSWORD:' "$file"
+    if grep -Eq '^[[:space:]]+(db|depends_on|inventory_db_data):' "$file"; then
+        echo "External database configuration starts an internal database: $file" >&2
+        exit 1
+    fi
+done
+grep -q 'profiles: \["maintenance"\]' compose.external.yaml
+grep -q 'COMPOSE_FILE=compose.external.yaml' .env.example
 grep -q 'condition: service_healthy' compose.yaml
 grep -q 'healthcheck:' compose.yaml
 grep -q 'DEFAULT_REGISTRATION_MODE:' compose.yaml
@@ -54,6 +65,11 @@ if command -v docker >/dev/null 2>&1; then
     DB_PASSWORD='test-database-password-123' \
     MYSQL_ROOT_PASSWORD='test-root-password-123' \
         docker compose config >/dev/null
+    DB_HOST=host.docker.internal DB_PASSWORD='test-database-password-123' \
+        docker compose -f compose.external.yaml config --services | grep -qx app
+    DB_HOST=host.docker.internal DB_PASSWORD='test-database-password-123' \
+        docker compose -f compose.external.yaml --profile maintenance config --services | grep -qx db-tools
+    docker compose -f compose.truenas.external.example.yaml config >/dev/null
 fi
 
 echo 'Docker packaging checks passed.'

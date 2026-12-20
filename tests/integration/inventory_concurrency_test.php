@@ -70,7 +70,10 @@ test('tenant revision advances only for committed inventory mutations', function
 test('competing tenant lock is rejected and released mutations remain atomic', function (): void {
     endpoint_database(function (PDO $pdo, string $baseUrl): void {
         $session = endpoint_login($baseUrl, 'endpoint-owner-a', 'EndpointOwner12!');
-        assert_same(1, (int) $pdo->query("SELECT GET_LOCK('inventory_tenant_10', 0)")->fetchColumn());
+        $lockName = inventory_tenant_lock_name($pdo, 10);
+        $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+        $lock->execute([$lockName]);
+        assert_same(1, (int) $lock->fetchColumn());
         try {
             $blocked = endpoint_form_request($baseUrl . '/api_inventory.php', [
                 'action' => 'save', 'service_no' => 'LOCK-COMPETITOR', 'quantity' => 1, 'status' => 'US',
@@ -80,7 +83,7 @@ test('competing tenant lock is rejected and released mutations remain atomic', f
             assert_same(409, $blocked['status']);
             assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM inventory_items WHERE service_no='LOCK-COMPETITOR'")->fetchColumn());
         } finally {
-            $pdo->query("SELECT RELEASE_LOCK('inventory_tenant_10')")->fetchColumn();
+            $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$lockName]);
         }
 
         $created = endpoint_form_request($baseUrl . '/api_inventory.php', [
@@ -107,6 +110,32 @@ test('competing tenant lock is rejected and released mutations remain atomic', f
         assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM inventory_items WHERE service_no='ROLLBACK-ITEM'")->fetchColumn());
         assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM audit_events WHERE service_no='ROLLBACK-ITEM'")->fetchColumn());
         assert_same($revisionBefore, tenant_inventory_revision($pdo, 10));
-        assert_same(1, (int) $pdo->query("SELECT IS_FREE_LOCK('inventory_tenant_10')")->fetchColumn());
+        $free = $pdo->prepare('SELECT IS_FREE_LOCK(?)');
+        $free->execute([$lockName]);
+        assert_same(1, (int) $free->fetchColumn());
+    });
+});
+
+test('independent inventory databases on one MariaDB server do not share tenant locks', function (): void {
+    endpoint_database(function (PDO $first): void {
+        endpoint_database(function (PDO $second) use ($first): void {
+            $tenantId = 10;
+            $firstLock = inventory_tenant_lock_name($first, $tenantId);
+            $secondLock = inventory_tenant_lock_name($second, $tenantId);
+            assert_false($firstLock === $secondLock);
+            $lock = $first->prepare('SELECT GET_LOCK(?, 0)');
+            $lock->execute([$firstLock]);
+            assert_same(1, (int) $lock->fetchColumn());
+            try {
+                $before = tenant_inventory_revision($second, $tenantId);
+                with_tenant_inventory_mutation($second, $tenantId, static function (): void {});
+                assert_same($before + 1, tenant_inventory_revision($second, $tenantId));
+                $free = $second->prepare('SELECT IS_FREE_LOCK(?)');
+                $free->execute([$secondLock]);
+                assert_same(1, (int) $free->fetchColumn());
+            } finally {
+                $first->prepare('SELECT RELEASE_LOCK(?)')->execute([$firstLock]);
+            }
+        });
     });
 });

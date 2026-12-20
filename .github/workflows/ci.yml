@@ -14,9 +14,12 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        database_image: ['mariadb:11.4', 'mariadb:11.8']
     services:
       mariadb:
-        image: mariadb:11.4
+        image: ${{ matrix.database_image }}
         env:
           MARIADB_ROOT_PASSWORD: test-root-password
         ports:
@@ -54,12 +57,40 @@ jobs:
         env:
           DB_PASSWORD: test-database-password
           MYSQL_ROOT_PASSWORD: test-root-password
+          DB_HOST: host.docker.internal
         run: |
           docker compose config >/dev/null
           docker compose -f compose.truenas.example.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.build.yaml config >/dev/null
+          docker compose -f compose.external.yaml --profile maintenance config >/dev/null
+          docker compose -f compose.truenas.external.example.yaml config >/dev/null
       - name: Docker build
         run: docker build --tag inventory-app:test .
+      - name: External database deployment and backup restore
+        env:
+          COMPOSE_FILE: compose.external.yaml
+          COMPOSE_PROJECT_NAME: inventory-external-ci
+          APP_IMAGE: inventory-app:test
+          APP_PORT: 18080
+          DB_HOST: host.docker.internal
+          DB_NAME: inventoryexternalci
+          DB_USER: inventoryexternalci
+          DB_PASSWORD: test-external-database-password
+          BOOTSTRAP_ADMIN_USERNAME: external-test-admin
+          BOOTSTRAP_ADMIN_PASSWORD: test-admin-password
+          BACKUP_DIR: ${{ runner.temp }}/inventory-external-backups
+        run: |
+          docker exec "${{ job.services.mariadb.id }}" mariadb -uroot -ptest-root-password -e "CREATE DATABASE inventoryexternalci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE USER 'inventoryexternalci'@'%' IDENTIFIED BY 'test-external-database-password'; GRANT ALL PRIVILEGES ON inventoryexternalci.* TO 'inventoryexternalci'@'%';"
+          trap 'docker compose down --remove-orphans' EXIT
+          docker compose up -d --wait --wait-timeout 120
+          test "$(docker compose ps --services --filter status=running)" = app
+          curl -fsS http://127.0.0.1:18080/health.php | grep -qx ok
+          ./scripts/backup.sh
+          docker compose stop app
+          printf 'RESTORE\n' | ./scripts/restore.sh "$(find "$BACKUP_DIR" -name '*.sql.gz' -print -quit)"
+          docker compose up -d --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:18080/health.php | grep -qx ok
+          docker exec "${{ job.services.mariadb.id }}" mariadb -uroot -ptest-root-password -N -e "SELECT COUNT(*) FROM inventoryexternalci.users; SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='inventoryexternalci';" | diff -u <(printf '1\n5\n') -
 
   secrets:
     runs-on: ubuntu-latest

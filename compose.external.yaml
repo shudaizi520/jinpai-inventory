@@ -1,0 +1,41 @@
+# Select this file with COMPOSE_FILE=compose.external.yaml in .env.
+x-database-environment: &database-environment
+  DB_HOST: ${DB_HOST:?Set DB_HOST in .env for the existing MariaDB}
+  DB_PORT: ${DB_PORT:-3306}
+  DB_NAME: ${DB_NAME:-inventory}
+  DB_USER: ${DB_USER:-inventory}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+
+services:
+  app:
+    image: ${APP_IMAGE:-ghcr.io/shudaizi520/jinpai-inventory:latest}
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *database-environment
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      MAX_PRIMARY_ACCOUNTS: ${MAX_PRIMARY_ACCOUNTS:-50}
+      DEFAULT_REGISTRATION_MODE: ${DEFAULT_REGISTRATION_MODE:-invite}
+    ports:
+      - "${APP_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "php", "/opt/inventory/scripts/healthcheck.php"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # Runs only on demand for backup and restore; never starts a database server.
+  db-tools:
+    image: mariadb:11.8
+    profiles: ["maintenance"]
+    entrypoint: ["mariadb"]
+    command: ["--version"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment: *database-environment

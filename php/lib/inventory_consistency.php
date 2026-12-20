@@ -76,11 +76,20 @@ function bump_tenant_inventory_revision(PDO $pdo, int $tenantId): int
     return (int) $read->fetchColumn();
 }
 
+function inventory_tenant_lock_name(PDO $pdo, int $tenantId): string
+{
+    if ($tenantId < 1) throw new InvalidArgumentException('租户编号无效。');
+    $database = $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if (!is_string($database) || $database === '') throw new LogicException('未选择库存数据库。');
+    // MariaDB named locks are shared by every database on the same server.
+    return hash('sha256', 'jinpai-inventory:' . $database . ':' . $tenantId);
+}
+
 function with_tenant_inventory_mutation(PDO $pdo, int $tenantId, callable $operation): mixed
 {
     if ($tenantId < 1) throw new InvalidArgumentException('租户编号无效。');
     if ($pdo->inTransaction()) throw new LogicException('库存写入不能嵌套事务。');
-    $lockName = 'inventory_tenant_' . $tenantId;
+    $lockName = inventory_tenant_lock_name($pdo, $tenantId);
     $lock = $pdo->prepare('SELECT GET_LOCK(?, 5)');
     $lock->execute([$lockName]);
     if ((int) $lock->fetchColumn() !== 1) {

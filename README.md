@@ -49,6 +49,17 @@
 
 要求：Docker Engine 24+，并支持 `docker compose`。正式镜像公开发布在 GitHub Container Registry（GHCR），支持常见的 `amd64` 和 `arm64` NAS，无需在 NAS 上编译 PHP 应用。
 
+安装时请选择一种数据库部署方式。
+
+| 方式 | Compose 配置 | 适用情况 |
+| --- | --- | --- |
+| 独立部署（默认） | `compose.yaml` | NAS 尚无 MariaDB，或希望单独运行数据库 |
+| 共用已有 MariaDB | `compose.external.yaml` | NAS 已有 MariaDB 11.x，希望共用数据库服务 |
+
+两种方式使用同一个应用镜像，账号和业务数据保存于各自的专用数据库。
+
+### 方式一 · 独立部署
+
 ```bash
 git clone https://github.com/shudaizi520/jinpai-inventory.git inventory
 cd inventory
@@ -76,9 +87,47 @@ docker compose ps
 
 不要提交 `.env`。生产环境建议通过 HTTPS 反向代理访问，并将 `.env` 权限设为仅管理员可读。
 
+### 方式二 · 共用已有 MariaDB
+
+如果已经运行 MariaDB 11.4 或 11.8，可以只部署金牌卖家应用。先在现有 MariaDB 中使用数据库管理员账号执行以下 SQL。示例为金牌卖家新建一个空数据库及专用账号。请替换密码，并按网络环境限制账号允许连接的来源。
+
+```sql
+CREATE DATABASE jinpai_inventory CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'jinpai_inventory'@'%' IDENTIFIED BY '请替换为随机密码';
+GRANT ALL PRIVILEGES ON `jinpai\_inventory`.* TO 'jinpai_inventory'@'%';
+```
+
+在项目目录中复制 `.env.example` 为 `.env`，填写以下配置：
+
+```dotenv
+COMPOSE_FILE=compose.external.yaml
+DB_HOST=host.docker.internal
+DB_PORT=3306
+DB_NAME=jinpai_inventory
+DB_USER=jinpai_inventory
+DB_PASSWORD=上面创建的专用账号密码
+```
+
+当已有 MariaDB 的端口映射到同一台 NAS 主机时，可以使用示例中的 `host.docker.internal`。若数据库位于另一台服务器，填写从应用容器可访问的 IP 或主机名，并修改端口。将数据库访问限制在内网及所需来源。
+
+共用模式无需设置 `MYSQL_ROOT_PASSWORD`，应用账号拥有专用数据库的建表、改表、触发器和读写权限即可。然后与默认方式一样启动：
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+共用模式只会启动应用容器。启动后自动初始化专用数据库，浏览器打开 `http://NAS地址:8080` 创建首个管理员。备份或恢复时会按需运行并自动移除 MariaDB 客户端容器。
+
+已有库存从独立部署改为共用数据库时，应先通过原配置导出备份，确认两套配置的目标数据库，再停止原应用、切换 `COMPOSE_FILE` 和数据库连接参数、将数据恢复到新建的专用库。检查账号、库存和操作日志后再启用新配置，最后清理旧数据库容器及数据卷。切换配置本身不会自动迁移库存记录。
+
 ### TrueNAS YAML 安装
 
-TrueNAS SCALE 可新建一个“自定义应用”，复制 [`compose.truenas.example.yaml`](compose.truenas.example.yaml) 的全部内容，把开头两个密码占位符分别替换成不同的随机密码后保存。这个 YAML 会直接从 GHCR 拉取应用镜像，并创建软件专属的 MariaDB 容器和 `inventory_db_data` 数据卷；不需要另建数据库应用，也不会使用 NAS 上其他软件的数据库。
+TrueNAS SCALE 可新建一个“自定义应用”，根据数据库部署方式复制相应的 YAML 全部内容后保存。
+
+- 独立部署使用 [`compose.truenas.example.yaml`](compose.truenas.example.yaml)，将两个密码占位符分别替换为不同的随机密码。此方式创建独立的 MariaDB 容器及数据卷。
+- 共用已有 MariaDB 使用 [`compose.truenas.external.example.yaml`](compose.truenas.external.example.yaml)。按方式二先建立专用数据库和账号，再填写模板中的数据库地址、端口、库名、用户名和密码。此方式只启动金牌卖家应用容器。
 
 GHCR 镜像是公开的，发布流水线会在退出登录后实际检查匿名拉取和两种 CPU 架构，因此朋友安装时不需要 GitHub Token 或账号。`latest` 跟随正式主分支；每次发布还会生成完整的 `sha-提交号` 标签，便于追踪源码。需要永久锁定或回滚时请使用下面记录的 `镜像@sha256:摘要`，因为摘要才不会被标签更新影响。
 
@@ -102,16 +151,19 @@ GHCR 镜像是公开的，发布流水线会在退出登录后实际检查匿名
 ./scripts/backup.sh
 ```
 
-备份默认保存在 `backups/`，不会被 Git 跟踪。建议再复制到 NAS 的另一块磁盘或加密云盘。恢复会覆盖当前数据库，先停止人员使用并再次备份：
+两种 Compose 部署方式使用同一脚本，脚本按照当前选择的 Compose 文件连接指定的库存数据库。备份默认保存在 `backups/`，不会被 Git 跟踪。共用模式只导出专用库存库及其触发器。TrueNAS 自定义应用也可使用现有 MariaDB 的备份工具，仅选择金牌卖家专用库。
+
+恢复会覆盖当前库存数据库。先停止应用服务并备份当前数据，确认 `.env` 中的目标库名和连接方式：
 
 ```bash
+docker compose stop app
 ./scripts/restore.sh backups/inventory-YYYYmmdd-HHMMSS.sql.gz
 ```
 
 脚本会要求输入 `RESTORE` 二次确认。恢复完成后执行：
 
 ```bash
-docker compose restart app
+docker compose up -d app
 ```
 
 ## 更新与回滚
@@ -153,26 +205,12 @@ TRUSTED_PROXIES=反向代理容器或主机的IP
 
 多个可信代理 IP 用英文逗号分隔。不要填写 `0.0.0.0/0`，也不要把公网来源设为可信代理。修改后执行 `docker compose up -d`。
 
-## 使用外部 MariaDB
-
-内置数据库最省心。如果已有 MariaDB 11.x，也可以直接运行公开应用镜像：
-
-```bash
-docker run -d --name inventory-app --restart unless-stopped \
-  -p 8080:80 \
-  -e DB_HOST=你的数据库地址 -e DB_PORT=3306 \
-  -e DB_NAME=inventory -e DB_USER=inventory \
-  -e DB_PASSWORD='数据库密码' \
-  ghcr.io/shudaizi520/jinpai-inventory:latest
-```
-
-数据库账号需要对指定数据库拥有建表、改表和数据读写权限。不要让数据库端口直接暴露到公网。
-
 ## 常见问题
 
 - `Set DB_PASSWORD in .env`：尚未填写 `.env` 密码，或值为空。
 - 应用容器反复重启：运行 `docker compose logs app`，通常是数据库密码不一致；如果显式启用了高级自动初始化，也要确认管理员密码符合规则。
 - 数据库不健康：运行 `docker compose logs db`，确认 NAS 磁盘空间和卷权限。
+- 共用数据库连接失败：检查现有 MariaDB 是否运行、地址是否能从应用容器访问，以及专用数据库和账号是否已经创建并授权。
 - HTTPS 下反复掉线：确认 `SESSION_COOKIE_SECURE=true`，并正确配置可信代理 IP。
 - 忘记主账号密码：使用登录页密保找回；员工密码由所属主账号在员工管理中重置。
 - 邀请码无法使用：邀请码只能使用一次，并可能已过期或被管理员撤销。
